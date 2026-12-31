@@ -2,7 +2,7 @@
 import { R_MAX, HOLE_RADIUS } from './levels.js';
 
 export const BALL_RADIUS = 0.34;
-export const MAX_TILT = (20 * Math.PI) / 180;
+export const MAX_TILT = (40 * Math.PI) / 180;
 export const MAX_SUBSTEP = 0.01;
 export const MAX_FRAME_DT = 0.12;
 export const SPRING_OMEGA = 3.4;

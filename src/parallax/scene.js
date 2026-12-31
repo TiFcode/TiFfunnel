@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { R_MAX } from './levels.js';
 import { funnelY, BALL_RADIUS } from './physics.js';
+import { createMarble, updateMarble } from '../marble.js';
 
 const FUNNEL_VERT = /* glsl */ `
   varying vec3 vWorldPos;
@@ -225,6 +226,8 @@ export class FunnelScene {
     this.tunnelActive = false;
     this.tunnelT = 0;
     this.tunnelDur = 4.2;
+    this.pipCamera = new THREE.PerspectiveCamera(58, 1.35, 0.05, 120);
+    this.pipActive = false;
     this.baseCam = new THREE.Vector3();
     this.baseLook = new THREE.Vector3(0, -1.65, 0);
     this.resize();
@@ -580,32 +583,9 @@ export class FunnelScene {
     const ballColors = [0x6efbff, 0xffe066, 0x8eff9c];
     for (let i = 0; i < state.balls.length; i++) {
       const col = ballColors[i % ballColors.length];
-      const group = new THREE.Group();
-      const sphere = new THREE.Mesh(
-        new THREE.SphereGeometry(BALL_RADIUS, 28, 28),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          emissive: col,
-          emissiveIntensity: 0.95,
-          roughness: 0.12,
-          metalness: 0.3,
-        })
-      );
-      group.add(sphere);
-
-      const halo = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.glowTexCyan,
-          color: col,
-          transparent: true,
-          opacity: 0.85,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      halo.scale.set(1.55, 1.55, 1);
-      group.add(halo);
+      const group = createMarble(BALL_RADIUS);
       this.dynamicGroup.add(group);
+      const halo = group.userData.parts.halo;
 
       // Urmă luminoasă
       const trailLen = 28;
@@ -627,6 +607,7 @@ export class FunnelScene {
           blending: THREE.AdditiveBlending,
         })
       );
+      trailLine.visible = false;
       this.dynamicGroup.add(trailLine);
 
       this.ballEntries.push({ group, halo, trailLine, trailPos, trailLen });
@@ -781,6 +762,13 @@ export class FunnelScene {
         if (this.tunnelT > 3.7) scale *= Math.max(0.05, 1 - (this.tunnelT - 3.7) / 0.5);
       }
       entry.group.scale.setScalar(scale);
+      const seeThrough = this.tunnelActive && b.state === 'captured';
+      entry.group.traverse((obj) => {
+        if (obj.material) {
+          obj.material.depthTest = !seeThrough;
+          if (seeThrough) obj.renderOrder = 5;
+        }
+      });
       if (b.state === 'active' && !primaryActive) primaryActive = b;
 
       // Actualizează urma (resetează dacă bila a sărit brusc)
@@ -802,7 +790,8 @@ export class FunnelScene {
       arr[1] = b.y;
       arr[2] = b.z;
       entry.trailLine.geometry.attributes.position.needsUpdate = true;
-      entry.trailLine.visible = scale > 0.05;
+      entry.trailLine.visible = false;
+      updateMarble(entry.group, time);
     }
 
     if (primaryActive) {
@@ -899,7 +888,7 @@ export class FunnelScene {
     }
 
     this._syncTunnel(dt, time, state);
-    this.renderer.render(this.scene, this.camera);
+    this.renderViews();
   }
 
   _syncTunnel(dt, time, state) {
@@ -937,10 +926,57 @@ export class FunnelScene {
     const ahead = this._tunnelPoint(Math.min(1, eased * 0.9 + 0.12), time);
     const enter = Math.min(1, this.tunnelT / 0.7);
     const k = enter * enter * (3 - 2 * enter);
+    // Vederea principală rămâne din exterior
+    if (this.baseCam.lengthSq() > 0) {
+      this.camera.position.copy(this.baseCam);
+      this.camera.lookAt(this.baseLook);
+    }
     const camTarget = new THREE.Vector3(ballPt.x, ballPt.y + 2.7, ballPt.z + 0.05);
-    this.camera.position.lerpVectors(this.baseCam, camTarget, k);
-    const look = new THREE.Vector3(ahead.x, ahead.y - 0.4, ahead.z);
-    const lookNow = new THREE.Vector3().lerpVectors(this.baseLook, look, k);
-    this.camera.lookAt(lookNow);
+    this.pipCamera.position.copy(camTarget);
+    this.pipCamera.lookAt(ahead.x, ahead.y - 0.4, ahead.z);
+    this.pipActive = true;
+  }
+
+  renderViews() {
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const w = size.x;
+    const h = size.y;
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
+    this.renderer.render(this.scene, this.camera);
+    const show = this.tunnelActive;
+    const frame = document.getElementById('p-pip');
+    if (frame) {
+      frame.hidden = !show;
+      if (show) {
+        const u = Math.min(1, this.tunnelT / this.tunnelDur);
+        const fadeIn = Math.min(1, this.tunnelT / 0.45);
+        const fadeOut = u > 0.86 ? Math.max(0, (1 - u) / 0.14) : 1;
+        frame.style.opacity = String(fadeIn * fadeOut);
+      }
+    }
+    if (!show) {
+      this.pipActive = false;
+      return;
+    }
+    const portrait = w < h;
+    const pw = Math.round(w * (portrait ? 0.52 : 0.32));
+    const ph = Math.round(pw * 0.72);
+    const x = Math.round(w - pw - 14);
+    const y = Math.round(16);
+    this.pipCamera.aspect = pw / ph;
+    this.pipCamera.updateProjectionMatrix();
+    this.renderer.setScissorTest(true);
+    this.renderer.setScissor(x, y, pw, ph);
+    this.renderer.setViewport(x, y, pw, ph);
+    this.renderer.render(this.scene, this.pipCamera);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
+    if (frame) {
+      frame.style.width = pw + 'px';
+      frame.style.height = ph + 'px';
+      frame.style.right = '14px';
+      frame.style.bottom = '16px';
+    }
   }
 }

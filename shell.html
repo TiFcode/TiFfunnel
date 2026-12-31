@@ -296,6 +296,20 @@
     to { transform: rotate(360deg); }
   }
 
+
+  #p-pip {
+    position: fixed;
+    right: 14px;
+    bottom: 16px;
+    z-index: 8;
+    pointer-events: none;
+    border-radius: 18px;
+    border: 2px solid rgba(255, 214, 245, 0.85);
+    box-shadow: 0 0 18px rgba(255, 120, 220, 0.65), inset 0 0 16px rgba(255, 210, 245, 0.25);
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  #p-pip[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -401,6 +415,7 @@
   </header>
 
   <div id="p-toast" role="status" aria-live="polite"></div>
+  <div id="p-pip" hidden aria-hidden="true"></div>
 
   <section id="p-panel">
     <button id="p-touch-prompt" type="button" aria-label="Atinge ecranul">

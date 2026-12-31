@@ -35,3 +35,12 @@ npm test
 
 - [Three.js](https://threejs.org/) r160 (licența MIT), inclus direct în `index.html`.
 - Parte din colecția [TiFgames](https://github.com/TiFcode/TiFgames).
+
+
+## v6
+
+- În toate modurile, bila este o marmură de sticlă transparentă cu un helix animat în nuanțe deschise de magenta, violet și roz, plus o aură animată.
+- **Zbor:** bila pornește de la marginea de jos a ecranului, foarte mare, apoi se micșorează spre centrul pâlniei în circa 6 secunde. Urma albă a fost eliminată. Telefonul influențează doar zborul.
+- **BallRoll:** înclinarea pâlniei poate ajunge la 40°.
+- **Parallax:** la captură, vederea principală rămâne din exterior, iar un cadru picture-in-picture arată apropierea din spatele bilei prin tunelul transwarp.
+- Unghiul maxim de înclinare a pâlniei este 40°. În Zbor, pâlnia nu se înclină după telefon; mișcarea ei organică și aplecarea de atracție rămân sub 40°. Parallax nu înclină pâlnia după control, deci limita de 40° se aplică acolo unde pâlnia chiar se înclină.

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -19,7 +20,7 @@ function mem() {
   };
 }
 
-test('înclinarea este limitată la cel mult 20 de grade și converge lin', () => {
+test('înclinarea este limitată la cel mult 40 de grade și converge lin', () => {
   const c = clampTilt(2, -3);
   assert.ok(Math.abs(tiltAngle(c) - MAX_TILT) < 1e-9);
   const tilt = { x: 0, z: 0 };
@@ -195,4 +196,33 @@ test('Parallax: captura marchează bila și încheie nivelul când toate bilele 
   assert.ok(captured);
   assert.ok(won);
   assert.equal(s.balls[0].state, 'captured');
+});
+
+
+test('marmura, aura și lipsa urmei albe sunt comune tuturor modurilor', () => {
+  const marble = readFileSync(new URL('../src/marble.js', import.meta.url), 'utf8');
+  const calm = readFileSync(new URL('../src/scene.js', import.meta.url), 'utf8');
+  const parallax = readFileSync(new URL('../src/parallax/scene.js', import.meta.url), 'utf8');
+  assert.ok(marble.includes('marble-helix'));
+  assert.ok(marble.includes('marble-aura'));
+  assert.ok(calm.includes('createMarble'));
+  assert.ok(parallax.includes('createMarble'));
+  assert.ok(calm.includes('this.trail.visible = false'));
+  assert.ok(parallax.includes('trailLine.visible = false'));
+  assert.ok(parallax.includes('renderViews'));
+  assert.ok(parallax.includes('setScissor'));
+});
+
+test('BallRoll la 40 de grade poate ajunge în centru după ce înclinarea revine', () => {
+  const s = createState('ballroll');
+  setTiltTarget(s, MAX_TILT * 0.7, 0);
+  for (let i = 0; i < 60 * 4; i++) stepWorld(s, 1 / 60);
+  setTiltTarget(s, 0, 0);
+  let sank = false;
+  for (let i = 0; i < 60 * 40; i++) {
+    stepWorld(s, 1 / 60);
+    if (s.ball.phase === 'sinking') { sank = true; break; }
+  }
+  assert.ok(sank);
+  assert.ok(Math.abs(MAX_TILT * 180 / Math.PI - 40) < 1e-6);
 });

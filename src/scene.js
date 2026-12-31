@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { R_MAX, HOLE_RADIUS, STAGES } from './levels.js';
 import { funnelY, tailRadius, tailY, TAIL_LENGTH, BALL_RADIUS } from './physics.js';
+import { createMarble, updateMarble } from './marble.js';
 
 const ORGANIC_GLSL = /* glsl */ `
 vec3 organicFunnel(vec3 p) {
@@ -311,7 +312,8 @@ export class FunnelScene {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     const portraitBoost = w < h ? Math.min(2.65, Math.max(1.2, (h / w) * 1.15)) : 1.0;
-    this.camera.position.set(0, 6.4 * portraitBoost, 16.4 * portraitBoost);
+    const frame = 1.16;
+    this.camera.position.set(0, 6.4 * portraitBoost * frame, 16.4 * portraitBoost * frame);
     this.camera.lookAt(0, -2.5, 0);
     this.camera.updateProjectionMatrix();
   }
@@ -461,21 +463,7 @@ export class FunnelScene {
 
   _buildBall() {
     // Bila și urma stau în scena globală ca tranziția zbor -> rostogolire să fie perfect continuă
-    this.ballGroup = new THREE.Group();
-    const sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_RADIUS, 32, 32),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xbff7ff, emissiveIntensity: 0.78, roughness: 0.16, metalness: 0.2 })
-    );
-    this.ballGroup.add(sphere);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: this.glowCyan,
-      transparent: true,
-      opacity: 0.82,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }));
-    halo.scale.set(1.5, 1.5, 1);
-    this.ballGroup.add(halo);
+    this.ballGroup = createMarble(BALL_RADIUS);
     this.scene.add(this.ballGroup);
 
     const trailLen = 46;
@@ -485,6 +473,7 @@ export class FunnelScene {
     this.trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({
       color: 0xd8fbff, transparent: true, opacity: 0.52, blending: THREE.AdditiveBlending,
     }));
+    this.trail.visible = false;
     this.scene.add(this.trail);
     this.trailPos = trailPos;
     this.trailLen = trailLen;
@@ -575,9 +564,13 @@ export class FunnelScene {
     const zbor = state.mode === 'zbor';
     this.uniforms.uOrganic.value = zbor ? 1 : 0;
     if (zbor) {
-      this.funnel.rotation.x = 0;
-      this.funnel.rotation.z = 0;
-      this.funnel.rotation.y = 0;
+      const lean = Math.min(40 * Math.PI / 180, (b.attract || 0) * 0.28);
+      const dirx = b.wx || 0;
+      const dirz = b.wz || 0;
+      const len = Math.hypot(dirx, dirz) || 1;
+      this.funnel.rotation.x = (dirz / len) * lean;
+      this.funnel.rotation.z = -(dirx / len) * lean;
+      this.funnel.rotation.y = Math.sin((b.flightT || 0) * 0.35) * 0.08;
     }
     this.funnel.updateMatrixWorld(true);
 
@@ -604,6 +597,21 @@ export class FunnelScene {
       this.uniforms.uBallActive.value = 1;
     }
 
+    if (zbor && b.phase === 'flying') {
+      const t = Math.min(1, b.flightT / 6);
+      const fade = Math.pow(1 - t, 1.35);
+      if (fade > 0.001) {
+        const dist = 6.2;
+        const ndc = new THREE.Vector3(0, -0.98, 0.5);
+        ndc.unproject(this.camera);
+        const dir = ndc.sub(this.camera.position).normalize();
+        const start = this.camera.position.clone().add(dir.multiplyScalar(dist));
+        this.ballGroup.position.x += (start.x - this.ballGroup.position.x) * fade;
+        this.ballGroup.position.y += (start.y - this.ballGroup.position.y) * fade;
+        this.ballGroup.position.z += (start.z - this.ballGroup.position.z) * fade;
+      }
+    }
+
     let scale = 1;
     if (b.phase === 'sinking') {
       const t = Math.min(1, b.sinkT / 2.4);
@@ -620,12 +628,15 @@ export class FunnelScene {
       }
     }
     if (zbor && b.phase === 'flying') {
-      const portrait = this.camera.aspect < 1 ? 1.72 : 1;
-      scale *= (b.visualScale || 1) * portrait;
+      const t = Math.min(1, b.flightT / 6);
+      const startScale = 3.4;
+      const endScale = b.visualScale || 1;
+      scale *= startScale + (endScale - startScale) * Math.pow(t, 0.8);
     }
     if (zbor && b.phase === 'waiting') scale = 0.001;
     if (zbor && b.phase === 'sinking') scale *= Math.max(0.12, b.visualScale || 1) * (this.camera.aspect < 1 ? 1.72 : 1);
     this.ballGroup.scale.setScalar(scale);
+    updateMarble(this.ballGroup, time);
     this.ballGroup.visible = !(zbor && b.phase === 'waiting');
     this.uniforms.uBloom.value = this.bloom;
     this.bloomSprite.material.opacity = 0.44 + this.bloom * 0.5;
@@ -669,7 +680,8 @@ export class FunnelScene {
     }
     arr[0] = p.x; arr[1] = p.y; arr[2] = p.z;
     this.trail.geometry.attributes.position.needsUpdate = true;
-    this.trail.material.opacity = 0.2 + scale * 0.34;
+    this.trail.visible = false;
+    this.trail.material.opacity = 0;
 
     this.starfield.rotation.y = time * 0.018;
     this.haloRings.forEach((h, i) => {
