@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#140426">
+<title>TiFfunnel — Pâlnia Psihedelică</title>
+<style>
+  :root {
+    --bg: #090214;
+    --glass: rgba(24, 6, 46, 0.72);
+    --glass-strong: rgba(20, 5, 40, 0.90);
+    --border: rgba(255, 92, 214, 0.35);
+    --magenta: #ff2eb9;
+    --violet: #9b3dff;
+    --cyan: #6efbff;
+    --gold: #ffe066;
+    --text: #f7ecff;
+    --muted: #cab8e6;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+    user-select: none;
+  }
+  #canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    display: block;
+    touch-action: none;
+  }
+
+  /* HUD superior */
+  header#hud {
+    position: fixed;
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    z-index: 10;
+    pointer-events: none;
+  }
+  .hud-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    pointer-events: auto;
+  }
+  .pill {
+    background: var(--glass);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 7px 12px;
+    display: flex;
+    flex-direction: column;
+    min-width: 72px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  }
+  .pill small {
+    font-size: 9px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 700;
+  }
+  .pill strong {
+    font-size: 16px;
+    font-weight: 800;
+    color: #fff;
+    line-height: 1.15;
+  }
+  .pill strong.hot { color: var(--gold); text-shadow: 0 0 10px rgba(255, 224, 102, 0.7); }
+  .pill strong.warn { color: #ff5c7c; text-shadow: 0 0 10px rgba(255, 92, 124, 0.8); }
+
+  button {
+    font: inherit;
+    color: #fff;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 16px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.14s ease, background 0.18s ease, box-shadow 0.18s ease;
+  }
+  button:hover:not(:disabled) {
+    background: rgba(155, 61, 255, 0.45);
+    box-shadow: 0 0 18px rgba(255, 46, 185, 0.35);
+  }
+  button:active:not(:disabled) { transform: scale(0.96); }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+  button.primary {
+    background: linear-gradient(135deg, #ff2eb9 0%, #8f2dff 100%);
+    border-color: rgba(255, 180, 240, 0.65);
+    box-shadow: 0 6px 24px rgba(255, 46, 185, 0.42);
+  }
+  button.primary:hover {
+    background: linear-gradient(135deg, #ff4cc5 0%, #a54bff 100%);
+    box-shadow: 0 8px 28px rgba(255, 46, 185, 0.62);
+  }
+  .icon-btn {
+    padding: 9px 12px;
+    font-size: 16px;
+    line-height: 1;
+    backdrop-filter: blur(10px);
+  }
+
+  /* Mesaj plutitor (toast) */
+  #toast {
+    position: fixed;
+    top: max(74px, calc(env(safe-area-inset-top) + 64px));
+    left: 50%;
+    transform: translate(-50%, -10px);
+    background: rgba(34, 8, 66, 0.86);
+    border: 1px solid rgba(110, 251, 255, 0.5);
+    color: #fff;
+    padding: 9px 18px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 700;
+    text-align: center;
+    max-width: min(92vw, 520px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    z-index: 15;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* Meniu principal */
+  #panel {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(390px, 92vw);
+    max-height: 88dvh;
+    overflow-y: auto;
+    touch-action: pan-y;
+    background: var(--glass-strong);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 92, 214, 0.5);
+    border-radius: 24px;
+    padding: 26px 24px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    text-align: center;
+    z-index: 20;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.65), 0 0 40px rgba(255, 46, 185, 0.22);
+  }
+  #panel[hidden] { display: none; }
+  body:has(#panel:not([hidden])) header#hud { opacity: 0; pointer-events: none; }
+
+  .badge {
+    align-self: center;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(255, 46, 185, 0.2);
+    border: 1px solid rgba(255, 92, 214, 0.45);
+    color: #ff99e6;
+  }
+  h1 {
+    margin: 2px 0 0;
+    font-size: clamp(36px, 8vw, 48px);
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: -1.5px;
+    background: linear-gradient(120deg, #ffffff 10%, #ff7be5 50%, #6efbff 95%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    line-height: 1.05;
+  }
+  #menu-subtitle {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  #menu-best {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--cyan);
+    background: rgba(110, 251, 255, 0.08);
+    border: 1px solid rgba(110, 251, 255, 0.25);
+    border-radius: 10px;
+    padding: 7px 10px;
+  }
+  .menu-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin-top: 4px;
+  }
+  .menu-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+  }
+  .credits {
+    margin-top: 4px;
+    font-size: 11px;
+    color: rgba(202, 184, 230, 0.72);
+  }
+  .credits a { color: #ff9be8; text-decoration: none; }
+
+  /* Dialoguri modale */
+  dialog {
+    background: var(--glass-strong);
+    color: var(--text);
+    border: 1px solid rgba(255, 92, 214, 0.5);
+    border-radius: 22px;
+    padding: 22px;
+    width: min(460px, 92vw);
+    max-height: 86dvh;
+    overflow-y: auto;
+    touch-action: pan-y;
+    box-shadow: 0 20px 65px rgba(0, 0, 0, 0.75), 0 0 36px rgba(155, 61, 255, 0.28);
+  }
+  dialog::backdrop {
+    background: rgba(6, 1, 16, 0.68);
+    backdrop-filter: blur(6px);
+  }
+  dialog h2 {
+    margin: 0 0 10px;
+    font-size: 22px;
+    color: #fff;
+  }
+  dialog p, dialog li {
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  dialog ul { padding-left: 18px; margin: 8px 0 14px; }
+  .dlg-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+
+  /* Grilă niveluri */
+  #levels-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 10px;
+    margin: 12px 0;
+  }
+  .lvl-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    padding: 10px;
+    gap: 3px;
+    border-radius: 14px;
+  }
+  .lvl-card.current { border-color: var(--cyan); box-shadow: 0 0 14px rgba(110, 251, 255, 0.35); }
+  .lvl-card .lvl-num {
+    font-size: 12px;
+    font-weight: 900;
+    color: var(--magenta);
+  }
+  .lvl-card strong { font-size: 13px; color: #fff; }
+  .lvl-card small { font-size: 11px; color: var(--muted); }
+  .lvl-card em { font-style: normal; font-size: 11px; color: var(--gold); margin-top: 2px; }
+
+  /* Rânduri setări */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .setting-row label { font-size: 14px; font-weight: 600; color: #fff; }
+  .setting-row small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+  .setting-row select, .setting-row input[type="range"] {
+    accent-color: var(--magenta);
+  }
+  .setting-row select {
+    background: rgba(34, 10, 65, 0.9);
+    color: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 8px;
+  }
+  #set-note {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--cyan);
+    min-height: 18px;
+  }
+
+  /* Statistici rezultat */
+  .res-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 14px 0;
+  }
+  .res-grid div {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 92, 214, 0.25);
+    border-radius: 12px;
+    padding: 10px 6px;
+    text-align: center;
+  }
+  .res-grid span { display: block; font-size: 11px; color: var(--muted); }
+  .res-grid strong { font-size: 18px; color: var(--gold); }
+
+  @media (max-width: 640px) {
+    .pill { padding: 5px 8px; min-width: 56px; border-radius: 11px; }
+    .pill strong { font-size: 13px; }
+    .pill small { font-size: 8px; }
+    .icon-btn { padding: 8px 10px; font-size: 14px; }
+    #panel { padding: 20px 16px 16px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas" aria-label="Pâlnia psihedelică TiFfunnel 3D"></canvas>
+
+<header id="hud">
+  <div class="hud-group">
+    <div class="pill"><small>Nivel</small><strong id="hud-level">1/12</strong></div>
+    <div class="pill"><small>Scor</small><strong id="hud-score">0</strong></div>
+    <div class="pill"><small>Combo</small><strong id="hud-combo">x1</strong></div>
+    <div class="pill"><small>Timp</small><strong id="hud-time">1:30</strong></div>
+    <div class="pill"><small>Bile</small><strong id="hud-balls">1/1</strong></div>
+  </div>
+  <div class="hud-group">
+    <button id="btn-mute" class="icon-btn" type="button" title="Sunet (M)">🔊</button>
+    <button id="btn-open-settings" class="icon-btn" type="button" title="Setări">⚙️</button>
+    <button id="btn-pause" class="icon-btn" type="button" title="Pauză (P)">⏸️</button>
+  </div>
+</header>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<section id="panel">
+  <span class="badge">TiF Games · 3D Hipnotic</span>
+  <h1>TiFfunnel</h1>
+  <p id="menu-subtitle">Pâlnia psihedelică magenta-violet. Ghidează bila cu puterea minții spre centrul vortexului înainte să expire timpul.</p>
+  <div id="menu-best">Record: 0 pct · Nivel deblocat: 1/12</div>
+  <div class="menu-actions">
+    <button id="btn-play" class="primary" type="button">Începe jocul</button>
+    <button id="btn-levels" type="button">🌀 Alege nivelul (12)</button>
+    <div class="menu-row">
+      <button id="btn-how" type="button">📖 Cum se joacă</button>
+      <button id="btn-settings" type="button">⚙️ Setări</button>
+    </div>
+  </div>
+  <div class="credits">
+    Construit cu Three.js · Web Audio procedural · <a href="https://tifcode.github.io/TiFgames/" target="_blank" rel="noopener">Catalog TiFgames</a>
+  </div>
+</section>
+
+<dialog id="dlg-levels">
+  <h2>🌀 Alege nivelul</h2>
+  <p>12 niveluri cu dificultate crescătoare: cristale orbitale, zone de respingere, curenți astrali și până la 3 bile simultan.</p>
+  <div id="levels-grid"></div>
+  <div class="dlg-actions">
+    <button type="button" data-close>Închide</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-how">
+  <h2>📖 Cum se joacă</h2>
+  <ul>
+    <li><strong>Control mental (Desktop):</strong> Mișcă mouse-ul peste pâlnie pentru a crea un punct de atracție lină. Poți folosi și tastele <strong>WASD / Săgeți</strong>.</li>
+    <li><strong>Pe telefon / tabletă:</strong> Atinge și glisează pe ecran, sau activează din <em>Setări</em> <strong>Înclinarea telefonului</strong> ori <strong>Urmărirea capului cu camera frontală</strong>.</li>
+    <li><strong>Obiectiv:</strong> Ghidând inerția și gravitația pâlniei, adu toate bilele în nucleul luminos din centru înainte de expirarea timpului.</li>
+    <li><strong>Combo &amp; Scor:</strong> Treci prin inelele aurii de rezonanță pentru multiplicator <strong>x2 – x8</strong> și bonus de timp la final.</li>
+    <li><strong>Scurtături:</strong> <strong>M</strong> sunet · <strong>P</strong> / <strong>Esc</strong> pauză · <strong>R</strong> reîncepe nivelul.</li>
+  </ul>
+  <div class="dlg-actions">
+    <button type="button" class="primary" data-close>Am înțeles</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-settings">
+  <h2>⚙️ Setări</h2>
+  <div class="setting-row">
+    <label for="set-mute">Sunet hipnotic procedural<small>Dronă binaurală și efecte Web Audio (tasta M)</small></label>
+    <input id="set-mute" type="checkbox" checked>
+  </div>
+  <div class="setting-row">
+    <label for="set-sens">Sensibilitate control mental (<span id="set-sens-val">100%</span>)<small>Puterea atracției către punctul de concentrare</small></label>
+    <input id="set-sens" type="range" min="0.6" max="1.6" step="0.05" value="1">
+  </div>
+  <div class="setting-row">
+    <label for="set-quality">Calitate grafică<small>Limitează rezoluția pentru fluiditate pe telefon</small></label>
+    <select id="set-quality">
+      <option value="auto">Automată</option>
+      <option value="high">Ridicată</option>
+      <option value="mobile">Mobil (economie)</option>
+    </select>
+  </div>
+  <div class="setting-row">
+    <label for="set-tilt">Înclinare dispozitiv (mobil)<small>Folosește giroscopul telefonului</small></label>
+    <input id="set-tilt" type="checkbox">
+  </div>
+  <div class="setting-row">
+    <label for="set-cam">Urmărire cap (cameră frontală)<small>Opțional, procesare locală în browser, fără server</small></label>
+    <input id="set-cam" type="checkbox">
+  </div>
+  <div id="set-note"></div>
+  <div class="dlg-actions">
+    <button id="btn-reset-prog" type="button">Resetează progresul</button>
+    <button type="button" class="primary" data-close>Gata</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-pause">
+  <h2>⏸️ Joc în pauză</h2>
+  <p>Vortexul așteaptă. Relaxează-ți privirea și revino când ești gata.</p>
+  <div class="dlg-actions">
+    <button id="btn-menu-pause" type="button">Meniu principal</button>
+    <button id="btn-restart-pause" type="button">Reîncepe</button>
+    <button id="btn-resume" type="button" class="primary">Continuă</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-result">
+  <h2 id="res-title">Nivel complet!</h2>
+  <p id="res-subtitle"></p>
+  <div id="res-stats" class="res-grid"></div>
+  <div class="dlg-actions">
+    <button id="btn-menu-res" type="button">Meniu</button>
+    <button id="btn-retry" type="button">Reîncepe</button>
+    <button id="btn-next" type="button" class="primary">Nivelul următor →</button>
+  </div>
+</dialog>
+
+<script>/*BUNDLE*/</script>
+</body>
+</html>
