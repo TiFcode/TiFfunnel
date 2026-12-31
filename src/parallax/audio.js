@@ -18,7 +18,15 @@ export class HypnoticAudio {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.42;
-      this.master.connect(this.ctx.destination);
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -16;
+      this.limiter.knee.value = 18;
+      this.limiter.ratio.value = 6;
+      this.limiter.attack.value = 0.012;
+      this.limiter.release.value = 0.28;
+      this.master.connect(this.limiter);
+      this.limiter.connect(this.ctx.destination);
+      this._buildReverb();
       this._buildDrone();
     }
     if (this.ctx.state === 'suspended') {
@@ -107,95 +115,113 @@ export class HypnoticAudio {
     this.shimmerGain.gain.setTargetAtTime(shimmerAmp, t, 0.1);
   }
 
+
+  _buildReverb() {
+    const ctx = this.ctx;
+    const seconds = 2.4;
+    const rate = ctx.sampleRate;
+    const len = Math.floor(rate * seconds);
+    const impulse = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, 2.4);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    this.reverb = ctx.createConvolver();
+    this.reverb.buffer = impulse;
+    this.reverbGain = ctx.createGain();
+    this.reverbGain.gain.value = 0.55;
+    this.reverb.connect(this.reverbGain);
+    this.reverbGain.connect(this.master);
+  }
+
+  _voice(freq, start, dur, peak, type = 'sine', destWet = 0.35) {
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + Math.min(0.18, dur * 0.28));
+    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    osc.connect(g);
+    g.connect(this.master);
+    if (this.reverb && destWet > 0) {
+      const wet = ctx.createGain();
+      wet.gain.value = destWet;
+      g.connect(wet);
+      wet.connect(this.reverb);
+    }
+    osc.start(start);
+    osc.stop(start + dur + 0.05);
+  }
+
   playBumper(intensity = 0.6) {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    const base = 420 + Math.random() * 120;
-    osc.frequency.setValueAtTime(base, t);
-    osc.frequency.exponentialRampToValueAtTime(base * 0.55, t + 0.16);
-    g.gain.setValueAtTime(0.18 * Math.max(0.25, intensity), t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(t);
-    osc.stop(t + 0.2);
+    const scale = [392.0, 440.0, 493.88, 587.33];
+    const f = scale[Math.floor(Math.random() * scale.length)];
+    const amp = 0.045 * Math.max(0.35, intensity);
+    this._voice(f, t, 0.7, amp, 'sine', 0.45);
+    this._voice(f * 1.5, t + 0.02, 0.55, amp * 0.35, 'triangle', 0.4);
   }
+
 
   playRim(intensity = 0.4) {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(190, t);
-    osc.frequency.exponentialRampToValueAtTime(95, t + 0.12);
-    g.gain.setValueAtTime(0.14 * Math.max(0.2, intensity), t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(t);
-    osc.stop(t + 0.15);
+    const amp = 0.038 * Math.max(0.3, intensity);
+    this._voice(293.66, t, 0.65, amp, 'sine', 0.4);
+    this._voice(440.0, t + 0.03, 0.5, amp * 0.4, 'sine', 0.35);
   }
+
 
   playRing(combo = 1) {
     if (!this.ctx || this.muted) return;
-    const scale = [330, 392, 440, 523.25, 587.33, 659.25, 783.99, 880];
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 987.77, 1174.66, 1318.5];
     const f1 = scale[Math.min(scale.length - 1, Math.max(0, combo - 1))];
     const t = this.ctx.currentTime;
-    [f1, f1 * 1.5].forEach((freq, i) => {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t + i * 0.04);
-      g.gain.setValueAtTime(0.16, t + i * 0.04);
-      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.04 + 0.45);
-      osc.connect(g);
-      g.connect(this.master);
-      osc.start(t + i * 0.04);
-      osc.stop(t + i * 0.04 + 0.48);
-    });
+    this._voice(f1, t, 0.9, 0.055, 'sine', 0.5);
+    this._voice(f1 * 1.25, t + 0.06, 0.8, 0.032, 'sine', 0.45);
+    this._voice(f1 * 1.5, t + 0.12, 0.7, 0.022, 'triangle', 0.4);
   }
+
 
   playCapture() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    const notes = [261.63, 329.63, 392.0, 523.25, 659.25];
-    notes.forEach((freq, i) => {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = i % 2 === 0 ? 'sine' : 'triangle';
-      const start = t + i * 0.055;
-      osc.frequency.setValueAtTime(freq, start);
-      g.gain.setValueAtTime(0.18, start);
-      g.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
-      osc.connect(g);
-      g.connect(this.master);
-      osc.start(start);
-      osc.stop(start + 0.58);
+    // Arpegiu ascendent în La major cu nonă și culoare lidiană (fa#)
+    const arp = [220.0, 277.18, 329.63, 415.30, 493.88, 554.37, 659.25, 830.61];
+    arp.forEach((freq, i) => {
+      const start = t + i * 0.09;
+      this._voice(freq, start, 1.7, 0.05, 'sine', 0.55);
+      this._voice(freq * 2.0, start + 0.01, 1.15, 0.016, 'sine', 0.6);
+    });
+    // Pad cald, atac lent
+    [220.0, 277.18, 329.63, 415.30, 493.88].forEach((freq) => {
+      this._voice(freq, t + 0.15, 2.6, 0.028, 'triangle', 0.5);
+    });
+    // Clopoței / celestă
+    [1318.5, 1661.2, 1975.5].forEach((freq, i) => {
+      this._voice(freq, t + 0.55 + i * 0.16, 1.4, 0.018, 'sine', 0.7);
     });
   }
+
 
   playWin() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    const chord = [220, 277.18, 329.63, 440, 554.37, 659.25];
+    const chord = [174.61, 220.0, 277.18, 329.63, 415.30, 493.88, 554.37, 659.25];
     chord.forEach((freq, i) => {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'triangle';
-      const start = t + i * 0.07;
-      osc.frequency.setValueAtTime(freq, start);
-      g.gain.setValueAtTime(0.16, start);
-      g.gain.exponentialRampToValueAtTime(0.001, start + 1.1);
-      osc.connect(g);
-      g.connect(this.master);
-      osc.start(start);
-      osc.stop(start + 1.15);
+      this._voice(freq, t + i * 0.08, 2.8, 0.042, i % 2 ? 'sine' : 'triangle', 0.55);
+    });
+    [880, 1108.7, 1318.5, 1661.2].forEach((freq, i) => {
+      this._voice(freq, t + 0.7 + i * 0.14, 1.6, 0.016, 'sine', 0.7);
     });
   }
+
 
   playLose() {
     if (!this.ctx || this.muted) return;

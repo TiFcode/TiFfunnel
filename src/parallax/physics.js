@@ -237,50 +237,59 @@ export function stepPhysics(state, rawDt, input = {}) {
       // 5. Coliziune cu marginea exterioară a pâlniei
       let newR = Math.hypot(ball.x, ball.z);
       const rimLimit = R_MAX - ball.radius;
-      if (newR > rimLimit) {
+      const rimCushion = rimLimit - 0.55;
+      if (newR > rimCushion) {
         const nx = ball.x / newR;
         const nz = ball.z / newR;
-        ball.x = nx * rimLimit;
-        ball.z = nz * rimLimit;
         const vDotN = ball.vx * nx + ball.vz * nz;
-        if (vDotN > 0) {
-          ball.vx -= 1.65 * vDotN * nx;
-          ball.vz -= 1.65 * vDotN * nz;
-          if (vDotN > 1.2) {
-            events.push({ type: 'rim', x: ball.x, y: funnelY(rimLimit), z: ball.z, intensity: Math.min(1, vDotN / 8) });
-          }
+        const pen = newR - rimCushion;
+        let force = 22 * pen;
+        if (vDotN > 0) force += 8 * vDotN;
+        ball.vx -= nx * force * dt;
+        ball.vz -= nz * force * dt;
+        if (newR > rimLimit + 0.25) {
+          ball.x = nx * (rimLimit + 0.25);
+          ball.z = nz * (rimLimit + 0.25);
         }
-        newR = rimLimit;
+        if (vDotN > 1.2 && !(ball.rimCool > 0)) {
+          ball.rimCool = 0.5;
+          events.push({ type: 'rim', x: ball.x, y: funnelY(rimLimit), z: ball.z, intensity: Math.min(1, vDotN / 8) });
+        }
+        newR = Math.hypot(ball.x, ball.z);
       }
+      if (ball.rimCool > 0) ball.rimCool = Math.max(0, ball.rimCool - dt);
 
-      // 6. Coliziuni cu cristalele / bumpers
+      // 6. Cristale / bumpers: respingere suavă, ca o pernă elastică (fără ricoșeu instantaneu)
       for (const bp of state.bumpers) {
         const dx = ball.x - bp.x;
         const dz = ball.z - bp.z;
         const d = Math.hypot(dx, dz);
         const minD = ball.radius + bp.radius;
-        if (d < minD && d > 1e-5) {
+        const cushion = minD + 0.72;
+        if (bp.softCool > 0) bp.softCool = Math.max(0, bp.softCool - dt);
+        if (d < cushion && d > 1e-5) {
           const nx = dx / d;
           const nz = dz / d;
-          ball.x = bp.x + nx * minD;
-          ball.z = bp.z + nz * minD;
-
-          // Viteza obstacolului orbital
+          const pen = cushion - d;
           const bvx = -Math.sin(bp.angle) * bp.r * bp.orbitSpeed;
           const bvz = Math.cos(bp.angle) * bp.r * bp.orbitSpeed;
-          const rvx = ball.vx - bvx;
-          const rvz = ball.vz - bvz;
-          const relN = rvx * nx + rvz * nz;
-          if (relN < 0) {
-            const restitution = 0.88;
-            ball.vx -= (1 + restitution) * relN * nx;
-            ball.vz -= (1 + restitution) * relN * nz;
-            // Mic impuls suplimentar pentru senzație elastică
-            ball.vx += nx * 1.1;
-            ball.vz += nz * 1.1;
+          const relN = (ball.vx - bvx) * nx + (ball.vz - bvz) * nz;
+          // Arc moale + amortizare doar pe apropiere: viteza se schimbă treptat
+          let force = 16 * pen;
+          if (d < minD) force += 22 * (minD - d);
+          if (relN < 0) force += -6.5 * relN;
+          ball.vx += nx * force * dt;
+          ball.vz += nz * force * dt;
+          if (d < minD) {
+            const push = (minD - d) * Math.min(1, dt * 8);
+            ball.x += nx * push;
+            ball.z += nz * push;
           }
-          bp.hitFlash = 1;
-          events.push({ type: 'bumper', x: bp.x + nx * bp.radius, y: funnelY(bp.r) + 0.3, z: bp.z + nz * bp.radius, intensity: Math.min(1, Math.abs(relN) / 7) });
+          bp.hitFlash = Math.max(bp.hitFlash, Math.min(1, pen / 0.72));
+          if (!(bp.softCool > 0) && relN < -0.15) {
+            bp.softCool = 0.55;
+            events.push({ type: 'bumper', x: bp.x + nx * bp.radius, y: funnelY(bp.r) + 0.3, z: bp.z + nz * bp.radius, intensity: Math.min(1, Math.abs(relN) / 7) });
+          }
         }
       }
 

@@ -145,3 +145,54 @@ test('modul Parallax păstrează exact logica v1 (12 niveluri, obstacole, inele,
   assert.equal(sw.status, 'won');
   assert.ok(P_RMAX > 7);
 });
+
+test('Parallax: respingerea obstacolelor este suavă, fără inversare instantanee a vitezei', () => {
+  const lvl = {
+    ...P_LEVELS[1], gravity: 0, vortexSpin: 0,
+    balls: [{ r: 3.0, angle: 0, tangentSpeed: 0 }],
+    bumpers: [{ r: 4.0, angle: 0, radius: 0.5, orbitSpeed: 0 }],
+    rings: [], zones: [],
+  };
+  const s = pCreate(lvl);
+  s.balls[0].vx = 4;
+  s.balls[0].vz = 0;
+  let prev = s.balls[0].vx;
+  let maxJump = 0;
+  let hit = false;
+  let movedAway = false;
+  let sawApproachSlow = false;
+  for (let i = 0; i < 90; i++) {
+    const ev = pStep(s, 1 / 60, { focusActive: false });
+    if (ev.some((e) => e.type === 'bumper')) hit = true;
+    const vx = s.balls[0].vx;
+    maxJump = Math.max(maxJump, Math.abs(vx - prev));
+    if (hit && vx > 0 && vx < 3.2) sawApproachSlow = true;
+    if (vx < -0.4) movedAway = true;
+    prev = vx;
+    if (s.status !== 'playing') break;
+  }
+  assert.ok(hit, 'contactul cu obstacolul este raportat');
+  assert.ok(sawApproachSlow, 'viteza de apropiere scade treptat');
+  assert.ok(maxJump < 1.6, 'fără inversare instantanee, salt maxim ' + maxJump);
+  assert.ok(movedAway, 'bila se îndepărtează lin de obstacol');
+});
+
+test('Parallax: captura marchează bila și încheie nivelul când toate bilele au intrat', () => {
+  const lvl = {
+    ...P_LEVELS[0], vortexSpin: 0,
+    balls: [{ r: 0.4, angle: 0, tangentSpeed: 0 }],
+    bumpers: [], rings: [], zones: [],
+  };
+  const s = pCreate(lvl);
+  let captured = false;
+  let won = false;
+  for (let i = 0; i < 120; i++) {
+    const ev = pStep(s, 1 / 60, { focusActive: true, focusX: 0, focusZ: 0, sensitivity: 1.2 });
+    if (ev.some((e) => e.type === 'capture')) captured = true;
+    if (ev.some((e) => e.type === 'levelWon')) won = true;
+    if (won) break;
+  }
+  assert.ok(captured);
+  assert.ok(won);
+  assert.equal(s.balls[0].state, 'captured');
+});

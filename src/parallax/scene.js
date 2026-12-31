@@ -80,6 +80,65 @@ const FUNNEL_FRAG = /* glsl */ `
   }
 `;
 
+
+const TUNNEL_VERT = /* glsl */ `
+  uniform float uTime;
+  attribute float aT;
+  varying float vT;
+  varying float vAng;
+  varying vec3 vLocal;
+  void main() {
+    vec3 p = position;
+    float t = aT;
+    float swayX = sin(t * 3.4 + uTime * 0.52) * 0.85 * t + sin(t * 6.2 - uTime * 0.33 + 0.8) * 0.28 * t;
+    float swayZ = cos(t * 2.8 - uTime * 0.46) * 0.72 * t + sin(t * 5.4 + uTime * 0.29) * 0.22 * t;
+    p.x += swayX;
+    p.z += swayZ;
+    float ang = atan(position.z, position.x);
+    float ripple = sin(t * 16.0 - uTime * 2.4 + ang * 3.0) * 0.055
+      + sin(t * 9.0 + uTime * 1.3 - ang * 2.0) * 0.03;
+    float rad = length(position.xz);
+    if (rad > 0.001) {
+      p.x += (position.x / rad) * ripple;
+      p.z += (position.z / rad) * ripple;
+    }
+    vT = t;
+    vAng = ang;
+    vLocal = p;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`;
+
+const TUNNEL_FRAG = /* glsl */ `
+  precision highp float;
+  uniform float uTime;
+  uniform float uBloom;
+  varying float vT;
+  varying float vAng;
+  void main() {
+    float streak = pow(0.5 + 0.5 * sin(vAng * 7.0 + vT * 2.0), 6.0);
+    float flow = 0.5 + 0.5 * sin(vT * 28.0 - uTime * 6.5 + vAng * 1.5);
+    float bands = 0.5 + 0.5 * sin(vT * 42.0 - uTime * 8.0);
+    vec3 deep = vec3(0.05, 0.01, 0.12);
+    vec3 violet = vec3(0.28, 0.05, 0.55);
+    vec3 magenta = vec3(0.72, 0.06, 0.46);
+    vec3 pink = vec3(0.85, 0.32, 0.72);
+    vec3 col = mix(deep, violet, 0.35 + 0.3 * flow);
+    col = mix(col, magenta, streak * 0.7);
+    col += pink * pow(bands, 10.0) * 0.28;
+    col += vec3(1.0, 0.75, 0.95) * streak * flow * 0.18;
+    col += vec3(1.0, 0.75, 0.95) * uBloom * (0.35 + 0.65 * vT);
+    float alpha = 0.92;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+function tunnelSpine(t, time) {
+  const swayX = Math.sin(t * 3.4 + time * 0.52) * 0.85 * t + Math.sin(t * 6.2 - time * 0.33 + 0.8) * 0.28 * t;
+  const swayZ = Math.cos(t * 2.8 - time * 0.46) * 0.72 * t + Math.sin(t * 5.4 + time * 0.29) * 0.22 * t;
+  return { x: swayX, z: swayZ };
+}
+
 function createGlowTexture(innerColor, outerColor) {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -162,7 +221,120 @@ export class FunnelScene {
     this._buildStaticEnvironment();
     this._buildFocusVisuals();
     this._buildStarfield();
+    this._buildTunnel();
+    this.tunnelActive = false;
+    this.tunnelT = 0;
+    this.tunnelDur = 4.2;
+    this.baseCam = new THREE.Vector3();
+    this.baseLook = new THREE.Vector3(0, -1.65, 0);
     this.resize();
+  }
+
+
+  _buildTunnel() {
+    this.tunnelGroup = new THREE.Group();
+    this.tunnelUniforms = {
+      uTime: { value: 0 },
+      uBloom: { value: 0 },
+    };
+    const lengthSegs = 48;
+    const angularSegs = 36;
+    const positions = [];
+    const tAttr = [];
+    const indices = [];
+    this.tunnelTopY = -3.05;
+    this.tunnelLen = 20;
+    this.tunnelTopR = 1.05;
+    for (let iy = 0; iy <= lengthSegs; iy++) {
+      const t = iy / lengthSegs;
+      const r = this.tunnelTopR * (1 - t) + 0.12 * t;
+      const y = this.tunnelTopY - t * this.tunnelLen;
+      for (let ia = 0; ia <= angularSegs; ia++) {
+        const ang = (ia / angularSegs) * Math.PI * 2;
+        positions.push(Math.cos(ang) * r, y, Math.sin(ang) * r);
+        tAttr.push(t);
+      }
+    }
+    const row = angularSegs + 1;
+    for (let iy = 0; iy < lengthSegs; iy++) {
+      for (let ia = 0; ia < angularSegs; ia++) {
+        const a = iy * row + ia;
+        const b = (iy + 1) * row + ia;
+        const c = (iy + 1) * row + ia + 1;
+        const d = iy * row + ia + 1;
+        indices.push(a, b, d, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('aT', new THREE.Float32BufferAttribute(tAttr, 1));
+    geo.setIndex(indices);
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: TUNNEL_VERT,
+      fragmentShader: TUNNEL_FRAG,
+      uniforms: this.tunnelUniforms,
+      side: THREE.DoubleSide,
+      transparent: true,
+      toneMapped: false,
+    });
+    this.tunnelMesh = new THREE.Mesh(geo, mat);
+    this.tunnelGroup.add(this.tunnelMesh);
+
+    this.warpRings = [];
+    for (let i = 0; i < 10; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1, 0.025, 6, 28),
+        new THREE.MeshBasicMaterial({
+          color: i % 2 ? 0xff7ae0 : 0xb48cff,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.userData.phase = i / 10;
+      this.tunnelGroup.add(ring);
+      this.warpRings.push(ring);
+    }
+
+    this.tunnelBloom = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.glowTexMagenta,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }));
+    this.tunnelBloom.scale.set(3.2, 3.2, 1);
+    this.tunnelGroup.add(this.tunnelBloom);
+    this.scene.add(this.tunnelGroup);
+  }
+
+  startTunnel() {
+    this.tunnelActive = true;
+    this.tunnelT = 0;
+  }
+
+  endTunnel() {
+    this.tunnelActive = false;
+    this.tunnelT = 0;
+    this.tunnelUniforms.uBloom.value = 0;
+    this.tunnelBloom.material.opacity = 0;
+    if (this.baseCam.lengthSq() > 0) {
+      this.camera.position.copy(this.baseCam);
+      this.camera.lookAt(this.baseLook);
+    }
+  }
+
+  _tunnelPoint(t, time) {
+    const tt = Math.min(1, Math.max(0, t));
+    const spine = tunnelSpine(tt, time);
+    return {
+      x: spine.x,
+      y: this.tunnelTopY - tt * this.tunnelLen,
+      z: spine.z,
+      r: this.tunnelTopR * (1 - tt) + 0.12 * tt,
+    };
   }
 
   setQuality(quality) {
@@ -183,6 +355,8 @@ export class FunnelScene {
     this.camera.position.set(0, 9.8 * portraitBoost, 12.2 * portraitBoost);
     this.camera.lookAt(0, -1.65, 0);
     this.camera.updateProjectionMatrix();
+    this.baseCam.copy(this.camera.position);
+    this.baseLook.set(0, -1.65, 0);
   }
 
   _buildStaticEnvironment() {
@@ -596,7 +770,16 @@ export class FunnelScene {
       const entry = this.ballEntries[i];
       if (!entry) continue;
       entry.group.position.set(b.x, b.y, b.z);
-      const scale = b.state === 'captured' ? Math.max(0.01, 1 - b.captureT * 1.2) : 1;
+      let scale = b.state === 'captured' ? Math.max(0.01, 1 - b.captureT * 1.2) : 1;
+      if (this.tunnelActive && b.state === 'captured') {
+        const travel = Math.min(1, Math.max(0, (this.tunnelT - 0.55) / 3.15));
+        const eased = travel * travel * (3 - 2 * travel);
+        const accel = eased * eased * (3 - 2 * eased) * 0.35 + eased * 0.65;
+        const pt = this._tunnelPoint(accel * 0.92, time);
+        entry.group.position.set(pt.x, pt.y, pt.z);
+        scale = Math.max(0.45, 0.9 - accel * 0.25);
+        if (this.tunnelT > 3.7) scale *= Math.max(0.05, 1 - (this.tunnelT - 3.7) / 0.5);
+      }
       entry.group.scale.setScalar(scale);
       if (b.state === 'active' && !primaryActive) primaryActive = b;
 
@@ -715,6 +898,49 @@ export class FunnelScene {
       b.pts.material.opacity = b.life / b.maxLife;
     }
 
+    this._syncTunnel(dt, time, state);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  _syncTunnel(dt, time, state) {
+    if (!this.tunnelGroup) return;
+    this.tunnelUniforms.uTime.value = time;
+    const hole = state && state.level ? state.level.holeRadius : 1.1;
+    this.tunnelTopY = funnelY(hole) - 0.02;
+    this.tunnelTopR = Math.max(0.7, hole * 0.92);
+
+    for (const ring of this.warpRings) {
+      const speed = this.tunnelActive ? 0.55 : 0.12;
+      const t = (ring.userData.phase + time * speed) % 1;
+      const pt = this._tunnelPoint(t, time);
+      ring.position.set(pt.x, pt.y, pt.z);
+      const rr = Math.max(0.08, pt.r * 0.92);
+      ring.scale.set(rr, rr, rr);
+      ring.material.opacity = this.tunnelActive ? 0.85 : 0.45;
+    }
+
+    if (!this.tunnelActive) {
+      this.tunnelUniforms.uBloom.value = 0;
+      return;
+    }
+    const u = Math.min(1, this.tunnelT / this.tunnelDur);
+    const bloom = u > 0.78 ? (u - 0.78) / 0.22 : 0;
+    this.tunnelUniforms.uBloom.value = bloom;
+    const end = this._tunnelPoint(0.96, time);
+    this.tunnelBloom.position.set(end.x, end.y, end.z);
+    this.tunnelBloom.material.opacity = bloom * 0.95;
+    this.tunnelBloom.scale.setScalar(2.2 + bloom * 5.5);
+
+    const travel = Math.min(1, Math.max(0, (this.tunnelT - 0.45) / 3.2));
+    const eased = travel * travel * (3 - 2 * travel);
+    const ballPt = this._tunnelPoint(eased * 0.9, time);
+    const ahead = this._tunnelPoint(Math.min(1, eased * 0.9 + 0.12), time);
+    const enter = Math.min(1, this.tunnelT / 0.7);
+    const k = enter * enter * (3 - 2 * enter);
+    const camTarget = new THREE.Vector3(ballPt.x, ballPt.y + 2.7, ballPt.z + 0.05);
+    this.camera.position.lerpVectors(this.baseCam, camTarget, k);
+    const look = new THREE.Vector3(ahead.x, ahead.y - 0.4, ahead.z);
+    const lookNow = new THREE.Vector3().lerpVectors(this.baseLook, look, k);
+    this.camera.lookAt(lookNow);
   }
 }

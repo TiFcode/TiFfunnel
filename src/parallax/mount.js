@@ -61,6 +61,10 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
   let mode = 'menu'; // menu | playing | paused | result
   let toastTimer = 0;
   let winTimeoutId = null;
+  let tunnelActive = false;
+  let tunnelT = 0;
+  let pendingWin = null;
+  const TUNNEL_DUR = 4.2;
   let totalTime = 0;
   let lastFrame = performance.now();
   let rafId = 0;
@@ -70,6 +74,21 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
   const scene = new FunnelScene(canvas, settings.quality);
   const controls = new MindControls(canvas, scene.camera, (msg) => showToast(msg, 2.6));
   scene.loadLevel(state);
+
+  const touchPrompt = $('p-touch-prompt');
+  function hideTouchPrompt() {
+    if (!touchPrompt) return;
+    touchPrompt.classList.add('fade');
+    touchPrompt.hidden = true;
+  }
+  function showTouchPrompt() {
+    if (!touchPrompt) return;
+    touchPrompt.hidden = false;
+    touchPrompt.classList.remove('fade');
+  }
+  if (touchPrompt) {
+    touchPrompt.addEventListener('click', () => startLevel(currentLevelIndex), { signal: sig });
+  }
 
   function showToast(text, duration = 2.0) {
     ui.toast.textContent = text;
@@ -145,6 +164,11 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
     scene.loadLevel(state);
     mode = 'playing';
     ui.panel.hidden = true;
+    tunnelActive = false;
+    tunnelT = 0;
+    pendingWin = null;
+    scene.endTunnel();
+    hideTouchPrompt();
     if (ui.dlgPause.open) ui.dlgPause.close();
     if (ui.dlgResult.open) ui.dlgResult.close();
     syncHud();
@@ -154,6 +178,10 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
   function openMenu() {
     if (winTimeoutId) { clearTimeout(winTimeoutId); winTimeoutId = null; }
     mode = 'menu';
+    tunnelActive = false;
+    pendingWin = null;
+    scene.endTunnel();
+    showTouchPrompt();
     if (ui.dlgPause.open) ui.dlgPause.close();
     if (ui.dlgResult.open) ui.dlgResult.close();
     ui.panel.hidden = false;
@@ -325,7 +353,19 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
       if (toastTimer <= 0) ui.toast.classList.remove('show');
     }
 
-    if (mode === 'playing') {
+    if (mode === 'playing' && tunnelActive) {
+      tunnelT += dt;
+      scene.tunnelT = tunnelT;
+      if (tunnelT >= TUNNEL_DUR) {
+        tunnelActive = false;
+        scene.endTunnel();
+        if (pendingWin) {
+          const won = pendingWin;
+          pendingWin = null;
+          showResult(true, won);
+        }
+      }
+    } else if (mode === 'playing') {
       controls.update(dt);
       const events = stepPhysics(state, dt, controls.getInput(settings.sensitivity));
       for (const ev of events) {
@@ -342,13 +382,16 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
         } else if (ev.type === 'capture') {
           audio.playCapture();
           scene.spawnBurst(0, -3.5, 0, 0x6efbff, 34);
+          tunnelActive = true;
+          tunnelT = 0;
+          scene.startTunnel();
           if (ev.remaining > 0) {
             showToast(`Bilă capturată! +${ev.points} pct · Mai rămân ${ev.remaining}`, 1.8);
           }
         } else if (ev.type === 'levelWon') {
           audio.playWin();
           scene.spawnBurst(0, -3.2, 0, 0xff99f5, 48);
-          winTimeoutId = setTimeout(() => { winTimeoutId = null; showResult(true, ev); }, 550);
+          pendingWin = ev;
         } else if (ev.type === 'levelLost') {
           audio.playLose();
           showResult(false, ev);
@@ -395,6 +438,8 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
       timeLeft: state.timeLeft,
       capturedCount: state.capturedCount,
       status: state.status,
+      tunnelActive,
+      tunnelT,
       balls: state.balls.map((b) => ({ x: b.x, z: b.z, r: b.r, state: b.state })),
     }),
     startLevel,
