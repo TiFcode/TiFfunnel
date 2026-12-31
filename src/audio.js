@@ -122,6 +122,29 @@ export class HarmonyAudio {
     osc.stop(t + 1.15);
   }
 
+  updateFlight(active, progress) {
+    if (!this.ctx) return;
+    if (!this.flightGain) {
+      this.flightOsc = this.ctx.createOscillator();
+      this.flightOsc.type = 'sine';
+      this.flightOsc.frequency.value = 196;
+      this.flightGain = this.ctx.createGain();
+      this.flightGain.gain.value = 0;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 640;
+      this.flightOsc.connect(f);
+      f.connect(this.flightGain);
+      this.flightGain.connect(this.master);
+      this.flightOsc.start();
+    }
+    const t = this.ctx.currentTime;
+    const p = Math.min(1, Math.max(0, progress || 0));
+    const amp = active ? 0.012 + p * 0.038 : 0;
+    this.flightGain.gain.setTargetAtTime(amp, t, 0.35);
+    this.flightOsc.frequency.setTargetAtTime(196 + p * 66, t, 0.4);
+  }
+
   playArrival() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;

@@ -241,7 +241,13 @@ export function mountCalmMode({ initialSubmode, canvas, onSelectMode }) {
         r: state.ball.r,
         phase: state.ball.phase,
         flightT: state.ball.flightT,
+        wx: state.ball.wx,
+        wy: state.ball.wy,
+        wz: state.ball.wz,
+        visualScale: state.ball.visualScale,
+        attract: state.ball.attract,
       },
+      flightInput: state.flightInput ? { ...state.flightInput } : null,
       source: controls.source,
       tiltEnabled: controls.tiltEnabled,
     };
@@ -283,9 +289,13 @@ export function mountCalmMode({ initialSubmode, canvas, onSelectMode }) {
           }
         }
       }
-      audio.updateRolling(state.ball.speed, state.ball.phase === 'sinking');
+      audio.updateRolling(state.ball.speed, state.ball.phase === 'sinking' || state.ball.phase === 'waiting');
+      if (submode === 'zbor' && audio.updateFlight) {
+        const ft = state.ball.phase === 'flying' ? Math.min(1, state.ball.flightT / 6) : (state.ball.phase === 'sinking' ? 1 : 0);
+        audio.updateFlight(state.ball.phase === 'flying', ft);
+      }
     } else if (playPhase === 'menu') {
-      const sway = 0.045;
+      const sway = submode === 'zbor' ? 0 : 0.045;
       setTiltTarget(state, Math.sin(totalTime * 0.23) * sway, Math.cos(totalTime * 0.17) * sway);
       stepWorld(state, dt);
       audio.updateRolling(0, false);

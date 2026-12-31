@@ -7,6 +7,12 @@ export const MAX_SUBSTEP = 0.01;
 export const MAX_FRAME_DT = 0.12;
 export const SPRING_OMEGA = 3.4;
 export const FLIGHT_DURATION = 2.35;
+// Zbor v4: zbor direct spre centrul pâlniei, ~6 secunde
+export const ZBOR_FLIGHT_DURATION = 6.0;
+export const ZBOR_SINK_DURATION = 2.4;
+export const ZBOR_PAUSE = 1.3;
+export const ZBOR_START = { x: 0, y: 4.55, z: 12.8 };
+export const ZBOR_DRIFT = 2.6;
 export const TAIL_LENGTH = 17.5;
 
 const A = 6.8;
@@ -20,6 +26,8 @@ export function funnelY(r) {
   const rr = Math.max(0.12, r);
   return -A / (rr * B + C) - Y_RIM;
 }
+
+export const ZBOR_CENTER = { x: 0, y: 2.1 + funnelY(HOLE_RADIUS) + 0.15, z: 0 };
 
 export function funnelSlope(r) {
   const rr = Math.max(0.12, r);
@@ -83,20 +91,11 @@ export function gravityInFunnelFrame(tilt, g = G) {
   return { x: -g * colx, y: -g * coly, z: -g * colz };
 }
 
-function makeFlightBall(arrivals, tilt) {
-  const startX = Math.sin(arrivals * 1.3) * 0.45;
-  const startY = 4.6;
-  const startZ = 14.2;
-  const baseLandX = Math.sin(arrivals * 1.7 + 0.5) * 2.2;
-  const baseLandZ = 4.9;
-  const steerX = (tilt ? tilt.x : 0) * 7.5;
-  const steerZ = (tilt ? tilt.z : 0) * 4.5;
-  let lx = baseLandX + steerX;
-  let lz = baseLandZ + steerZ;
-  const lr = Math.hypot(lx, lz);
-  if (lr > 6.3) { lx = (lx / lr) * 6.3; lz = (lz / lr) * 6.3; }
-  else if (lr < 2.6) { lx = (lx / (lr || 1)) * 2.6; lz = (lz / (lr || 1)) * 2.6; }
-
+function makeFlightBall(arrivals) {
+  const side = arrivals % 2 === 0 ? 1 : -1;
+  const startX = ZBOR_START.x + Math.sin(arrivals * 1.1) * 0.25;
+  const startY = ZBOR_START.y;
+  const startZ = ZBOR_START.z;
   return {
     x: startX,
     y: startY,
@@ -107,13 +106,18 @@ function makeFlightBall(arrivals, tilt) {
     vx: 0,
     vz: 0,
     r: Math.hypot(startX, startZ),
-    speed: 1.4,
-    phase: 'flying', // flying | rolling | sinking
+    speed: 0.8,
+    phase: 'flying', // flying | sinking | waiting
     flightT: 0,
     flightStart: { x: startX, y: startY, z: startZ },
-    flightLand: { x: lx, z: lz },
+    drift: { x: 0, y: 0 },
+    driftVel: { x: 0, y: 0 },
+    swaySide: side,
+    attract: 0,
     sinkT: 0,
+    waitT: 0,
     spawnT: 0,
+    visualScale: 2.05,
   };
 }
 
@@ -146,10 +150,11 @@ export function createState(mode = 'zbor') {
   const m = mode === 'ballroll' ? 'ballroll' : 'zbor';
   return {
     mode: m,
+    flightInput: { x: 0, z: 0 },
     tilt: { x: 0, z: 0 },
     tiltVel: { x: 0, z: 0 },
     target: { x: 0, z: 0 },
-    ball: m === 'zbor' ? makeFlightBall(0, { x: 0, z: 0 }) : makeRollBall(0),
+    ball: m === 'zbor' ? makeFlightBall(0) : makeRollBall(0),
     arrivals: 0,
     stageIndex: 0,
   };
@@ -157,13 +162,43 @@ export function createState(mode = 'zbor') {
 
 export function setTiltTarget(state, tx, tz) {
   const c = clampTilt(tx, tz);
+  if (state.mode === 'zbor') {
+    // În Zbor, mișcarea telefonului / mouse-ului ghidează doar zborul bilei.
+    state.flightInput = { x: c.x, z: c.z };
+    state.target.x = 0;
+    state.target.z = 0;
+    return;
+  }
   state.target.x = c.x;
   state.target.z = c.z;
 }
 
+export function zborProgress(t) {
+  const u = Math.min(1, Math.max(0, t));
+  // Pornire lină, apoi o ușoară accelerare spre final (atracția pâlniei)
+  const base = u * u * (3 - 2 * u);
+  const pull = Math.pow(u, 1.55);
+  return base * 0.62 + pull * 0.38;
+}
+
+export function zborDriftEnvelope(t) {
+  const u = Math.min(1, Math.max(0, t));
+  // Zero la lansare și la sosire: bila ajunge mereu în centru
+  return Math.sin(Math.PI * u) ** 1.15;
+}
+
+// Deformare organică (aceleași unde ca în shader), folosită și de teste
+export function organicSample(time, along, angle) {
+  const breath = Math.sin(time * 0.62) * 0.07;
+  const ripple = Math.sin(along * 2.1 - time * 1.15) * 0.09;
+  const ripple2 = Math.sin(along * 3.4 + angle * 2.0 - time * 0.72) * 0.045;
+  const sway = Math.sin(along * 1.6 + time * 0.55) * 0.5 + Math.sin(along * 2.7 - time * 0.38 + 1.3) * 0.28;
+  return { breath, ripple, ripple2, sway };
+}
+
 function respawnBall(state) {
   if (state.mode === 'zbor') {
-    state.ball = makeFlightBall(state.arrivals, state.tilt);
+    state.ball = makeFlightBall(state.arrivals);
   } else {
     state.ball = makeRollBall(state.arrivals);
   }
@@ -180,11 +215,66 @@ export function stepWorld(state, rawDt) {
     stepSpring(state.tilt, state.tiltVel, state.target, dt);
     const ball = state.ball;
 
+    if (ball.phase === 'flying' && state.mode === 'zbor') {
+      ball.flightT += dt;
+      ball.spawnT = ball.flightT;
+      const t = Math.min(1, ball.flightT / ZBOR_FLIGHT_DURATION);
+      const u = zborProgress(t);
+      const env = zborDriftEnvelope(t);
+      const input = state.flightInput || { x: 0, z: 0 };
+      const nx = input.x / MAX_TILT;
+      const nz = input.z / MAX_TILT;
+      const wantX = nx * ZBOR_DRIFT * env;
+      const wantY = -nz * ZBOR_DRIFT * 0.72 * env;
+      // Urmărire lină a derivei
+      const omega = 2.4;
+      const ax = omega * omega * (wantX - ball.drift.x) - 2 * omega * ball.driftVel.x;
+      const ay = omega * omega * (wantY - ball.drift.y) - 2 * omega * ball.driftVel.y;
+      ball.driftVel.x += ax * dt;
+      ball.driftVel.y += ay * dt;
+      ball.drift.x += ball.driftVel.x * dt;
+      ball.drift.y += ball.driftVel.y * dt;
+
+      const sway = Math.sin(t * Math.PI) * 0.42 * ball.swaySide;
+      const arc = Math.sin(t * Math.PI) * 0.85;
+      ball.wx = ball.flightStart.x + (ZBOR_CENTER.x - ball.flightStart.x) * u + ball.drift.x + sway * (1 - u * 0.35);
+      // Rămâne deasupra gurii pâlniei, apoi coboară lin în lumina din centru
+      const cruise = Math.pow(u, 1.35);
+      const hoverY = 3.35;
+      let y = ball.flightStart.y + (hoverY - ball.flightStart.y) * cruise + arc;
+      const diveT = Math.min(1, Math.max(0, (t - 0.74) / 0.26));
+      const dive = diveT * diveT * (3 - 2 * diveT);
+      y = y + (ZBOR_CENTER.y - y) * dive;
+      ball.wy = y + ball.drift.y * (1 - dive);
+      ball.wz = ball.flightStart.z + (ZBOR_CENTER.z - ball.flightStart.z) * u;
+      ball.x = ball.wx;
+      ball.y = ball.wy;
+      ball.z = ball.wz;
+      ball.r = Math.hypot(ball.x, ball.z);
+      ball.speed = 0.7 + u * 1.4 + (t > 0.62 ? (t - 0.62) * 2.2 : 0);
+      ball.attract = Math.max(0, Math.min(1, (t - 0.42) / 0.5));
+      ball.visualScale = 2.05 + (1 - 2.05) * Math.pow(u, 0.85);
+
+      if (t >= 1) {
+        ball.phase = 'sinking';
+        ball.sinkT = 0;
+        ball.wx = ZBOR_CENTER.x;
+        ball.wy = ZBOR_CENTER.y;
+        ball.wz = ZBOR_CENTER.z;
+        ball.x = 0;
+        ball.z = 0;
+        ball.y = ZBOR_CENTER.y;
+        ball.attract = 1;
+        ball.visualScale = 1;
+        events.push({ type: 'arrive' });
+      }
+      continue;
+    }
+
     if (ball.phase === 'flying') {
       ball.flightT += dt;
       ball.spawnT = ball.flightT;
       const t = Math.min(1, ball.flightT / FLIGHT_DURATION);
-      // Înclinarea pâlniei influențează blând punctul de aterizare în timpul zborului
       const targetSteerX = state.tilt.x * 7.2;
       const targetSteerZ = state.tilt.z * 4.2;
       let lx = ball.flightLand.x + (targetSteerX - ball.flightLand.x * 0.15) * dt * 1.1;
@@ -194,11 +284,9 @@ export function stepWorld(state, rawDt) {
       else if (lr < 2.3) { lx = (lx / (lr || 1)) * 2.3; lz = (lz / (lr || 1)) * 2.3; }
       ball.flightLand.x = lx;
       ball.flightLand.z = lz;
-
-      const u = t * t * (3 - 2 * t); // smoothstep grațios
+      const u = t * t * (3 - 2 * t);
       const landY = funnelY(Math.hypot(lx, lz)) + BALL_RADIUS;
       const arc = Math.sin(t * Math.PI) * 1.85;
-
       ball.wx = ball.flightStart.x + (lx - ball.flightStart.x) * u;
       ball.wz = ball.flightStart.z + (lz - ball.flightStart.z) * u;
       ball.wy = ball.flightStart.y + (landY - ball.flightStart.y) * u + arc;
@@ -207,7 +295,6 @@ export function stepWorld(state, rawDt) {
       ball.z = ball.wz;
       ball.r = Math.hypot(ball.x, ball.z);
       ball.speed = 1.6 + Math.sin(t * Math.PI) * 1.2;
-
       if (t >= 1) {
         ball.phase = 'rolling';
         ball.x = lx;
@@ -218,11 +305,43 @@ export function stepWorld(state, rawDt) {
         const dir = state.arrivals % 2 === 0 ? 1 : -1;
         const tx = -lz / r;
         const tz = lx / r;
-        // Impuls lin tangențial + ușor spre centru pentru o spirală naturală
         ball.vx = tx * 2.05 * dir - (lx / r) * 0.45;
         ball.vz = tz * 2.05 * dir - (lz / r) * 0.45;
         ball.speed = Math.hypot(ball.vx, ball.vz);
         events.push({ type: 'land' });
+      }
+      continue;
+    }
+
+    if (ball.phase === 'waiting') {
+      ball.waitT += dt;
+      ball.attract = Math.max(0, 1 - ball.waitT / ZBOR_PAUSE);
+      if (ball.waitT >= ZBOR_PAUSE) {
+        state.arrivals += 1;
+        respawnBall(state);
+        events.push({ type: 'spawn' });
+      }
+      continue;
+    }
+
+    if (ball.phase === 'sinking' && state.mode === 'zbor') {
+      ball.sinkT += dt;
+      ball.spawnT = ball.sinkT;
+      const k = Math.min(1, ball.sinkT / ZBOR_SINK_DURATION);
+      ball.wy = ZBOR_CENTER.y - k * 5.4;
+      const ang = ball.sinkT * 2.2;
+      const rr = Math.max(0.01, 0.18 * (1 - k));
+      ball.wx = Math.cos(ang) * rr;
+      ball.wz = Math.sin(ang) * rr;
+      ball.x = ball.wx;
+      ball.y = ball.wy;
+      ball.z = ball.wz;
+      ball.visualScale = Math.max(0.08, 1 - k * 0.9);
+      ball.attract = 1;
+      if (ball.sinkT >= ZBOR_SINK_DURATION) {
+        ball.phase = 'waiting';
+        ball.waitT = 0;
+        ball.visualScale = 0;
       }
       continue;
     }

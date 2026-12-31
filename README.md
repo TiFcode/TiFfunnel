@@ -8,14 +8,17 @@
 
 Atinge sau fă click oriunde pe ecran în timpul jocului pentru a afișa discret butonul de **Setări (⚙️)**, de unde poți alege între cele trei moduri (alegerea se salvează în `localStorage`):
 
-1. **Zbor** *(implicit)* — Bila pornește dinspre tine și zboară grațios spre pâlnia 3D cu coadă ascuțită prelungită în jos, aterizează pe suprafață și alunecă spre lumina din centru. Pâlnia se înclină fluid (cel mult 20°). Fără obstacole, fără punctaj, fără stres; doar armonie sonoră.
+1. **Zbor** *(implicit)* — Bila pornește mare, în prim-plan, dinspre tine, și zboară circa 6 secunde direct spre lumina din centrul pâlniei, micșorându-se firesc cu perspectiva. Nu mai aterizează și nu se mai rostogolește pe suprafață: intră în centrul luminos, coboară lin, apoi urmează o pauză calmă și bila următoare. Înclinarea telefonului (sau mouse-ul și săgețile) schimbă doar zborul bilei, printr-o derivă blândă care revine mereu în centru; pâlnia nu se mai înclină în acest mod. Bolul și coada ascuțită se unduiesc continuu, organic, iar spre sosire gura pâlniei se deschide, se întinde spre bilă și o atrage ușor. Fără obstacole, fără punctaj, fără stres; doar armonie sonoră.
 2. **BallRoll** — Aceeași experiență calmă cu pâlnia înclinată fluid (≤20°) și coadă ascuțită, dar bila pornește direct pe pâlnie.
 3. **Parallax** — Exact prima versiune publicată a jocului: 12 niveluri cu dificultate crescătoare, obstacole orbitale, zone de respingere și curenți, inele de combo, scor, cronometru, control mental (cursor / touch / înclinare / cameră opțională) și sintetizatorul audio hipnotic original.
 
 ## Controale
 
-- **Zbor & BallRoll:**
-  - **Telefon:** înclinarea telefonului înclină pâlnia (permisiune iOS la *Începe*, calibrare automată + *Recalibrează* în Setări). Atingerea ecranului nu controlează bila — doar dezvăluie butonul **⚙️**.
+- **Zbor:**
+  - **Telefon:** înclinarea telefonului deviază blând doar traiectoria bilei în zbor (permisiune iOS la *Începe*, calibrare automată + *Recalibrează* în Setări). Pâlnia rămâne dreaptă. Atingerea ecranului nu controlează bila — doar dezvăluie butonul **⚙️**.
+  - **Calculator:** mouse sau săgeți / WASD deviază blând doar zborul bilei.
+- **BallRoll:**
+  - **Telefon:** înclinarea telefonului înclină pâlnia (cel mult 20°), cu aceeași calibrare.
   - **Calculator:** mouse sau săgeți / WASD pentru înclinarea pâlniei (limită 20°).
 - **Parallax:** mouse / touch / WASD / înclinare / cameră opțională pentru punctul de atracție mentală.
 - **Scurtături:** `M` oprește/pornește sunetul · `P` / `Esc` pauză.

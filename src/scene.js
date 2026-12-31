@@ -3,11 +3,74 @@ import * as THREE from 'three';
 import { R_MAX, HOLE_RADIUS, STAGES } from './levels.js';
 import { funnelY, tailRadius, tailY, TAIL_LENGTH, BALL_RADIUS } from './physics.js';
 
+const ORGANIC_GLSL = /* glsl */ `
+vec3 organicFunnel(vec3 p) {
+  if (uOrganic > 0.5) {
+    float r = length(p.xz);
+    float ang = atan(p.z, p.x);
+    float breath = sin(uTime * 0.62) * 0.16;
+    float ripple = sin(r * 1.55 - uTime * 1.05) * 0.18;
+    float ripple2 = sin(r * 2.6 + ang * 2.0 - uTime * 0.68) * 0.05;
+    float lobe = sin(ang * 3.0 + uTime * 0.42) * 0.06;
+    float edge = smoothstep(0.4, 6.8, r);
+    p.y += (breath + ripple + ripple2 + lobe) * (0.35 + 0.65 * edge);
+    float radial = 1.0 + sin(uTime * 0.55 + r * 0.35) * 0.018;
+    p.x *= radial;
+    p.z *= radial;
+    float rim = smoothstep(4.2, 7.6, r);
+    p.x *= 1.0 + uAttract * 0.12 * rim;
+    p.z *= 1.0 + uAttract * 0.12 * rim;
+    float dir = length(uReach);
+    vec2 reachDir = dir > 0.001 ? uReach / dir : vec2(0.0, 1.0);
+    float facing = max(0.0, dot(normalize(p.xz + vec2(0.0001)), reachDir));
+    p.x += reachDir.x * uAttract * rim * (1.15 + 1.85 * facing);
+    p.z += reachDir.y * uAttract * rim * (1.15 + 1.85 * facing);
+    p.y += uAttract * rim * (0.55 + 1.15 * facing);
+    p.y += sin(r * 2.2 + uSwirlTime * 1.6) * 0.05 * uAttract;
+  }
+  return p;
+}
+`;
+
 const FUNNEL_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOrganic;
+  uniform float uAttract;
+  uniform float uSwirlTime;
+  uniform vec2 uReach;
   varying vec3 vLocalPos;
+  
+vec3 organicFunnel(vec3 p) {
+  if (uOrganic > 0.5) {
+    float r = length(p.xz);
+    float ang = atan(p.z, p.x);
+    float breath = sin(uTime * 0.62) * 0.16;
+    float ripple = sin(r * 1.55 - uTime * 1.05) * 0.18;
+    float ripple2 = sin(r * 2.6 + ang * 2.0 - uTime * 0.68) * 0.05;
+    float lobe = sin(ang * 3.0 + uTime * 0.42) * 0.06;
+    float edge = smoothstep(0.4, 6.8, r);
+    p.y += (breath + ripple + ripple2 + lobe) * (0.35 + 0.65 * edge);
+    float radial = 1.0 + sin(uTime * 0.55 + r * 0.35) * 0.018;
+    p.x *= radial;
+    p.z *= radial;
+    float rim = smoothstep(4.2, 7.6, r);
+    p.x *= 1.0 + uAttract * 0.12 * rim;
+    p.z *= 1.0 + uAttract * 0.12 * rim;
+    float dir = length(uReach);
+    vec2 reachDir = dir > 0.001 ? uReach / dir : vec2(0.0, 1.0);
+    float facing = max(0.0, dot(normalize(p.xz + vec2(0.0001)), reachDir));
+    p.x += reachDir.x * uAttract * rim * (1.15 + 1.85 * facing);
+    p.z += reachDir.y * uAttract * rim * (1.15 + 1.85 * facing);
+    p.y += uAttract * rim * (0.55 + 1.15 * facing);
+    p.y += sin(r * 2.2 + uSwirlTime * 1.6) * 0.05 * uAttract;
+  }
+  return p;
+}
+
   void main() {
     vLocalPos = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec3 p = organicFunnel(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;
 
@@ -18,6 +81,9 @@ const FUNNEL_FRAG = /* glsl */ `
   uniform float uBloom;
   uniform vec2 uBallPos;
   uniform float uBallActive;
+  uniform float uOrganic;
+  uniform float uAttract;
+  uniform float uSwirlTime;
   uniform vec3 uDeep;
   uniform vec3 uViolet;
   uniform vec3 uMagenta;
@@ -31,8 +97,9 @@ const FUNNEL_FRAG = /* glsl */ `
     float rn = clamp((r - uHoleRadius) / (7.6 - uHoleRadius), 0.0, 1.0);
 
     float logR = log(max(r, 0.25));
-    float spiral1 = sin(ang * 5.0 - logR * 9.0 + uTime * 0.55);
-    float spiral2 = cos(ang * 7.0 + logR * 6.0 - uTime * 0.38);
+    float swirlClock = mix(uTime, uSwirlTime, uOrganic);
+    float spiral1 = sin(ang * 5.0 - logR * 9.0 + swirlClock * 0.55);
+    float spiral2 = cos(ang * 7.0 + logR * 6.0 - swirlClock * 0.38);
     float rings = sin(r * 3.6 - uTime * 1.15);
     float pulse = 0.5 + 0.5 * sin(uTime * 0.7 - r * 0.8);
 
@@ -58,18 +125,56 @@ const FUNNEL_FRAG = /* glsl */ `
     }
 
     base += uCore * uBloom * exp(-r * 0.55) * 0.55;
+    if (uOrganic > 0.5) {
+      float inward = 0.5 + 0.5 * sin(ang * 4.0 + logR * 7.0 + uSwirlTime * 1.35);
+      base += uPink * inward * uAttract * 0.22;
+      base += uCore * uAttract * exp(-max(0.0, r - uHoleRadius) * 1.15) * 0.35;
+      float rimBand = smoothstep(0.78, 1.0, rn);
+      base += uMagenta * rimBand * uAttract * 0.28;
+    }
     gl_FragColor = vec4(base, 0.98);
   }
 `;
 
 const TAIL_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOrganic;
+  uniform float uAttract;
   varying vec3 vLocalPos;
   varying float vT;
   attribute float aT;
   void main() {
+    vec3 p = position;
     vLocalPos = position;
     vT = aT;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    if (uOrganic > 0.5) {
+      float t = aT;
+      float swayX = sin(t * 4.6 + uTime * 0.72) * 1.15 + sin(t * 7.8 - uTime * 0.46 + 1.1) * 0.42;
+      float swayZ = cos(t * 3.8 - uTime * 0.61) * 0.95 + sin(t * 6.6 + uTime * 0.39) * 0.34;
+      float amp = t * (0.35 + 0.65 * t);
+      p.x += swayX * amp;
+      p.z += swayZ * amp;
+      float pulse = sin(t * 9.0 - uTime * 1.25) * 0.06 * (1.0 - t * 0.3);
+      float ang = atan(p.z, p.x);
+      p.x += cos(ang) * pulse;
+      p.z += sin(ang) * pulse;
+      p.x *= 1.0 + sin(uTime * 0.7 + t * 3.0) * 0.04;
+      p.z *= 1.0 + sin(uTime * 0.7 + t * 3.0) * 0.04;
+      // La bază, coada urmează aceeași respirație ca gura de jos a pâlniei, ca să nu apară cusături
+      float join = 1.0 - smoothstep(0.0, 0.22, t);
+      float r0 = length(p.xz);
+      float ang0 = atan(p.z, p.x);
+      float breath = sin(uTime * 0.62) * 0.16;
+      float ripple = sin(r0 * 1.55 - uTime * 1.05) * 0.18;
+      float ripple2 = sin(r0 * 2.6 + ang0 * 2.0 - uTime * 0.68) * 0.05;
+      float lobe = sin(ang0 * 3.0 + uTime * 0.42) * 0.06;
+      float edge = smoothstep(0.4, 6.8, r0);
+      p.y += (breath + ripple + ripple2 + lobe) * (0.35 + 0.65 * edge) * join;
+      float radial = 1.0 + sin(uTime * 0.55 + r0 * 0.35) * 0.018;
+      p.x *= mix(1.0, radial, join);
+      p.z *= mix(1.0, radial, join);
+    }
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;
 
@@ -77,6 +182,8 @@ const TAIL_FRAG = /* glsl */ `
   precision highp float;
   uniform float uTime;
   uniform float uBloom;
+  uniform float uOrganic;
+  uniform float uTailPulse;
   uniform vec3 uDeep;
   uniform vec3 uViolet;
   uniform vec3 uMagenta;
@@ -97,6 +204,11 @@ const TAIL_FRAG = /* glsl */ `
     col = mix(col, uCore, topGlow * (0.55 + uBloom * 0.35));
     col += uPink * tipGlow * 0.55;
     col += uCore * uBloom * exp(-vT * 2.2) * 0.45;
+    if (uOrganic > 0.5 && uTailPulse > 0.0) {
+      float band = exp(-pow((vT - uTailPulse) * 7.0, 2.0));
+      col += uCore * band * 0.85;
+      col += uPink * band * 0.35;
+    }
     gl_FragColor = vec4(col, 0.96);
   }
 `;
@@ -160,6 +272,11 @@ export class FunnelScene {
       uMagenta: { value: rgb(s0.magenta) },
       uPink: { value: rgb(s0.pink) },
       uCore: { value: rgb(s0.core) },
+      uOrganic: { value: 0 },
+      uAttract: { value: 0 },
+      uSwirlTime: { value: 0 },
+      uReach: { value: new THREE.Vector2(0, 1) },
+      uTailPulse: { value: -1 },
     };
     this.palette = {
       deep: rgb(s0.deep), violet: rgb(s0.violet), magenta: rgb(s0.magenta), pink: rgb(s0.pink), core: rgb(s0.core),
@@ -169,6 +286,9 @@ export class FunnelScene {
     this.bgTarget = new THREE.Color(s0.bg);
 
     this.bloom = 0;
+    this.swirlTime = 0;
+    this.tailPulse = -1;
+    this.attractSmooth = 0;
     this._tmpVec = new THREE.Vector3();
     this._buildFunnel();
     this._buildTail();
@@ -232,17 +352,23 @@ export class FunnelScene {
     });
     this.funnel.add(new THREE.Mesh(geo, mat));
 
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xff5ccc, emissive: 0xc218d8, emissiveIntensity: 0.9, roughness: 0.28, metalness: 0.45 });
+    rimMat.userData.ringY = funnelY(R_MAX) + 0.03;
+    this._organicizeRing(rimMat);
     const rim = new THREE.Mesh(
       new THREE.TorusGeometry(R_MAX, 0.12, 16, 120),
-      new THREE.MeshStandardMaterial({ color: 0xff5ccc, emissive: 0xc218d8, emissiveIntensity: 0.9, roughness: 0.28, metalness: 0.45 })
+      rimMat
     );
     rim.rotation.x = Math.PI / 2;
     rim.position.y = funnelY(R_MAX) + 0.03;
     this.funnel.add(rim);
 
+    const holeMat = new THREE.MeshBasicMaterial({ color: 0xffe6ff });
+    holeMat.userData.ringY = funnelY(HOLE_RADIUS) + 0.03;
+    this._organicizeRing(holeMat);
     const hole = new THREE.Mesh(
       new THREE.TorusGeometry(HOLE_RADIUS, 0.07, 14, 72),
-      new THREE.MeshBasicMaterial({ color: 0xffe6ff })
+      holeMat
     );
     hole.rotation.x = Math.PI / 2;
     hole.position.y = funnelY(HOLE_RADIUS) + 0.03;
@@ -389,6 +515,38 @@ export class FunnelScene {
     this.scene.add(this.starfield);
   }
 
+
+  _organicizeRing(mat) {
+    const uniforms = this.uniforms;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = uniforms.uTime;
+      shader.uniforms.uOrganic = uniforms.uOrganic;
+      shader.uniforms.uAttract = uniforms.uAttract;
+      shader.uniforms.uSwirlTime = uniforms.uSwirlTime;
+      shader.uniforms.uReach = uniforms.uReach;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>
+  uniform float uTime;
+  uniform float uOrganic;
+  uniform float uAttract;
+  uniform float uSwirlTime;
+  uniform vec2 uReach;
+  uniform float uRingY;
+  ${ORGANIC_GLSL}
+        `.replace('${ORGANIC_GLSL}', ORGANIC_GLSL))
+        .replace('#include <begin_vertex>', `
+          vec3 transformed = vec3(position);
+          if (uOrganic > 0.5) {
+            vec3 q = vec3(position.x, -position.z + uRingY, position.y);
+            q = organicFunnel(q);
+            transformed = vec3(q.x, q.z, uRingY - q.y);
+          }
+        `);
+      shader.uniforms.uRingY = { value: mat.userData.ringY || 0 };
+    };
+    mat.customProgramCacheKey = () => 'organic-ring-' + (mat.userData.ringY || 0);
+  }
+
   setStage(index) {
     const s = STAGES[((index % STAGES.length) + STAGES.length) % STAGES.length];
     this.paletteTarget = {
@@ -414,8 +572,20 @@ export class FunnelScene {
     this.funnel.updateMatrixWorld(true);
 
     const b = state.ball;
-    if (b.phase === 'flying') {
-      // Transformăm punctul de aterizare în coordonate globale pentru un zbor fluid exact spre suprafața înclinată
+    const zbor = state.mode === 'zbor';
+    this.uniforms.uOrganic.value = zbor ? 1 : 0;
+    if (zbor) {
+      this.funnel.rotation.x = 0;
+      this.funnel.rotation.z = 0;
+      this.funnel.rotation.y = 0;
+    }
+    this.funnel.updateMatrixWorld(true);
+
+    if (zbor && (b.phase === 'flying' || b.phase === 'sinking' || b.phase === 'waiting')) {
+      this.ballGroup.position.set(b.wx, b.wy, b.wz);
+      this.uniforms.uBallActive.value = b.phase === 'flying' ? 0 : 1;
+      this.uniforms.uBallPos.value.set(b.wx, b.wz);
+    } else if (b.phase === 'flying') {
       const t = Math.min(1, b.flightT / 2.35);
       const u = t * t * (3 - 2 * t);
       const landR = Math.hypot(b.flightLand.x, b.flightLand.z);
@@ -439,20 +609,49 @@ export class FunnelScene {
       const t = Math.min(1, b.sinkT / 2.4);
       scale = Math.max(0.04, 1 - t * 0.88);
       this.bloom += (1 - this.bloom) * (1 - Math.exp(-dt * 1.6));
+    } else if (zbor && b.phase === 'waiting') {
+      this.bloom += (0.35 - this.bloom) * (1 - Math.exp(-dt * 0.7));
     } else {
       this.bloom += (0 - this.bloom) * (1 - Math.exp(-dt * 0.8));
-      if (b.phase === 'flying' && b.flightT < 0.35) {
+      if (!zbor && b.phase === 'flying' && b.flightT < 0.35) {
         scale = Math.min(1, 0.35 + (b.flightT / 0.35) * 0.65);
       } else if (b.phase === 'rolling' && b.spawnT < 0.9 && state.mode === 'ballroll') {
         scale = Math.min(1, 0.15 + b.spawnT / 0.9);
       }
     }
+    if (zbor && b.phase === 'flying') {
+      const portrait = this.camera.aspect < 1 ? 1.72 : 1;
+      scale *= (b.visualScale || 1) * portrait;
+    }
+    if (zbor && b.phase === 'waiting') scale = 0.001;
+    if (zbor && b.phase === 'sinking') scale *= Math.max(0.12, b.visualScale || 1) * (this.camera.aspect < 1 ? 1.72 : 1);
     this.ballGroup.scale.setScalar(scale);
+    this.ballGroup.visible = !(zbor && b.phase === 'waiting');
     this.uniforms.uBloom.value = this.bloom;
     this.bloomSprite.material.opacity = 0.44 + this.bloom * 0.5;
     const bs = 2.3 + this.bloom * 3.4 + Math.sin(time * 0.8) * 0.08;
     this.bloomSprite.scale.set(bs, bs, 1);
     this.uniforms.uTime.value = time;
+    if (zbor) {
+      const targetA = b.attract || 0;
+      this.attractSmooth += (targetA - this.attractSmooth) * (1 - Math.exp(-dt * 1.8));
+      this.uniforms.uAttract.value = this.attractSmooth;
+      this.swirlTime += dt * (1 + this.attractSmooth * 1.8);
+      this.uniforms.uSwirlTime.value = this.swirlTime;
+      const rx = b.wx - 0;
+      const rz = b.wz - 0;
+      const rl = Math.hypot(rx, rz);
+      if (!this.reachDir) this.reachDir = new THREE.Vector2(0, 1);
+      if (rl > 1.6) this.reachDir.set(rx / rl, rz / rl);
+      this.uniforms.uReach.value.copy(this.reachDir);
+      if (b.phase === 'sinking') this.tailPulse = Math.min(1.05, b.sinkT / 2.2);
+      else if (b.phase === 'waiting') this.tailPulse = 1.1;
+      else this.tailPulse = -1;
+      this.uniforms.uTailPulse.value = this.tailPulse;
+    } else {
+      this.uniforms.uAttract.value = 0;
+      this.uniforms.uTailPulse.value = -1;
+    }
 
     const p = this.ballGroup.position;
     const arr = this.trailPos;

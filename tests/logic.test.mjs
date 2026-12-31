@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_TILT, TAIL_LENGTH, clampTilt, tiltAngle, tailRadius, tailY, funnelY,
-  createState, setTiltTarget, stepWorld, stepSpring,
+  createState, setTiltTarget, stepWorld, stepSpring, ZBOR_CENTER, organicSample,
 } from '../src/physics.js';
 import { HOLE_RADIUS, STAGES } from '../src/levels.js';
 import { loadSettings, saveSettings, saveStage, loadStage, loadMode, saveMode } from '../src/storage.js';
@@ -41,23 +41,50 @@ test('coada ascuțită a pâlniei pornește din baza pâlniei și se subțiază 
   assert.ok(TAIL_LENGTH >= 15);
 });
 
-test('modul Zbor pornește bila dinspre privitor, aterizează pe pâlnie și ajunge în centru', () => {
+test('modul Zbor pornește bila mare dinspre privitor și ajunge direct în centru în circa 6 secunde', () => {
   const s = createState('zbor');
   assert.equal(s.ball.phase, 'flying');
-  assert.ok(s.ball.z > 12, 'bila trebuie să pornească din față, aproape de privitor');
+  assert.ok(s.ball.z > 12, 'bila pornește din față, aproape de privitor');
+  assert.ok((s.ball.visualScale || 0) > 1.8, 'bila pornește vizibil mai mare');
+  setTiltTarget(s, 0.32, -0.22);
+  let arrivedAt = null;
   let landed = false;
-  let arrived = false;
+  let sawRoll = false;
+  let maxOff = 0;
   let respawned = false;
-  for (let i = 0; i < 60 * 90; i++) {
+  for (let i = 0; i < 60 * 20; i++) {
     const ev = stepWorld(s, 1 / 60);
     if (ev.some((e) => e.type === 'land')) landed = true;
-    if (ev.some((e) => e.type === 'arrive')) arrived = true;
+    if (s.ball.phase === 'rolling') sawRoll = true;
+    if (s.ball.phase === 'flying') maxOff = Math.max(maxOff, Math.hypot(s.ball.drift.x, s.ball.drift.y));
+    if (ev.some((e) => e.type === 'arrive') && arrivedAt == null) {
+      arrivedAt = (i + 1) / 60;
+      assert.ok(Math.hypot(s.ball.wx - ZBOR_CENTER.x, s.ball.wz - ZBOR_CENTER.z) < 0.08, 'sosirea este în centrul pâlniei');
+    }
     if (ev.some((e) => e.type === 'spawn')) { respawned = true; break; }
   }
-  assert.ok(landed, 'bila trebuie să aterizeze pe pâlnie');
-  assert.ok(arrived, 'bila trebuie să ajungă în centrul luminos');
-  assert.ok(respawned, 'după sosire pornește o bilă nouă dinspre privitor');
+  assert.equal(landed, false);
+  assert.equal(sawRoll, false);
+  assert.ok(arrivedAt != null);
+  assert.ok(Math.abs(arrivedAt - 6) <= 0.3, 'durata zborului ' + arrivedAt);
+  assert.ok(maxOff > 0.4, 'înclinarea deviază blând traiectoria');
+  assert.ok(respawned);
   assert.equal(s.ball.phase, 'flying');
+  assert.ok(tiltAngle(s.tilt) < 1e-6, 'pâlnia nu se înclină în Zbor');
+});
+
+test('deformarea organică este continuă în timp', () => {
+  let prev = organicSample(0, 0.4, 1.2);
+  for (let i = 1; i <= 400; i++) {
+    const t = i * 0.02;
+    const cur = organicSample(t, 0.4, 1.2);
+    const d = Math.hypot(cur.breath - prev.breath, cur.ripple - prev.ripple, cur.sway - prev.sway);
+    assert.ok(d < 0.05, 'salt la t=' + t + ' d=' + d);
+    prev = cur;
+  }
+  const a = organicSample(1.0, 0.2, 0.5);
+  const b = organicSample(1.0, 0.8, 0.5);
+  assert.ok(Math.abs(a.sway - b.sway) > 0.01);
 });
 
 test('modul BallRoll pornește bila pe pâlnie și alunecă spre partea coborâtă', () => {
