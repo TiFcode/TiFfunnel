@@ -598,7 +598,7 @@ export class FunnelScene {
     }
 
     if (zbor && b.phase === 'flying') {
-      const t = Math.min(1, b.flightT / 6);
+      const t = Math.min(1, b.flightT / 18);
       const fade = Math.pow(1 - t, 1.35);
       if (fade > 0.001) {
         const dist = 6.2;
@@ -628,7 +628,7 @@ export class FunnelScene {
       }
     }
     if (zbor && b.phase === 'flying') {
-      const t = Math.min(1, b.flightT / 6);
+      const t = Math.min(1, b.flightT / 18);
       const startScale = 3.4;
       const endScale = b.visualScale || 1;
       scale *= startScale + (endScale - startScale) * Math.pow(t, 0.8);

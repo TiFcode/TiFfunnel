@@ -240,7 +240,11 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
     showToast(settings.muted ? 'Sunet oprit' : 'Sunet pornit', 1.3);
   }
 
-  ui.btnPlay.addEventListener('click', () => startLevel(currentLevelIndex), { signal: sig });
+  ui.btnPlay.addEventListener('click', () => {
+    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (coarse && !controls.tiltEnabled) controls.setTiltEnabled(true);
+    startLevel(currentLevelIndex);
+  }, { signal: sig });
   ui.btnLevels.addEventListener('click', () => { renderLevelsGrid(); ui.dlgLevels.showModal(); }, { signal: sig });
   ui.btnHow.addEventListener('click', () => ui.dlgHow.showModal(), { signal: sig });
   ui.btnSettings.addEventListener('click', () => { syncSettingsDialog(); ui.dlgSettings.showModal(); }, { signal: sig });
@@ -365,8 +369,10 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
           showResult(true, won);
         }
       }
-    } else if (mode === 'playing') {
+    }
+    if (mode === 'playing') {
       controls.update(dt);
+      if (state && state.tilt) controls.setFunnelTilt(state.tilt.x, state.tilt.z);
       const events = stepPhysics(state, dt, controls.getInput(settings.sensitivity));
       for (const ev of events) {
         if (ev.type === 'bumper') {
@@ -382,9 +388,11 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
         } else if (ev.type === 'capture') {
           audio.playCapture();
           scene.spawnBurst(0, -3.5, 0, 0x6efbff, 34);
-          tunnelActive = true;
-          tunnelT = 0;
-          scene.startTunnel();
+          if (!tunnelActive) {
+            tunnelActive = true;
+            tunnelT = 0;
+            scene.startTunnel();
+          }
           if (ev.remaining > 0) {
             showToast(`Bilă capturată! +${ev.points} pct · Mai rămân ${ev.remaining}`, 1.8);
           }
@@ -440,6 +448,8 @@ export function mountParallaxMode({ canvas, onSelectMode }) {
       status: state.status,
       tunnelActive,
       tunnelT,
+      tilt: { ...state.tilt },
+      tiltDeg: Math.hypot(state.tilt.x, state.tilt.z) * 180 / Math.PI,
       balls: state.balls.map((b) => ({ x: b.x, z: b.z, r: b.r, state: b.state })),
     }),
     startLevel,

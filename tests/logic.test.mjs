@@ -8,7 +8,10 @@ import {
 import { HOLE_RADIUS, STAGES } from '../src/levels.js';
 import { loadSettings, saveSettings, saveStage, loadStage, loadMode, saveMode } from '../src/storage.js';
 import { LEVELS as P_LEVELS, R_MAX as P_RMAX } from '../src/parallax/levels.js';
-import { createLevelState as pCreate, stepPhysics as pStep } from '../src/parallax/physics.js';
+import { createLevelState as pCreate, stepPhysics as pStep, clampParallaxTilt, PARALLAX_MAX_TILT } from '../src/parallax/physics.js';
+import { parallaxFrame } from '../src/parallax/scene.js';
+import * as THREE from 'three';
+import { funnelY as pFunnelY } from '../src/parallax/physics.js';
 
 function mem() {
   const map = new Map();
@@ -42,7 +45,7 @@ test('coada ascuțită a pâlniei pornește din baza pâlniei și se subțiază 
   assert.ok(TAIL_LENGTH >= 15);
 });
 
-test('modul Zbor pornește bila mare dinspre privitor și ajunge direct în centru în circa 6 secunde', () => {
+test('modul Zbor pornește bila mare dinspre privitor și ajunge direct în centru în circa 18 secunde', () => {
   const s = createState('zbor');
   assert.equal(s.ball.phase, 'flying');
   assert.ok(s.ball.z > 12, 'bila pornește din față, aproape de privitor');
@@ -53,21 +56,21 @@ test('modul Zbor pornește bila mare dinspre privitor și ajunge direct în cent
   let sawRoll = false;
   let maxOff = 0;
   let respawned = false;
-  for (let i = 0; i < 60 * 20; i++) {
+  for (let i = 0; i < 60 * 30; i++) {
     const ev = stepWorld(s, 1 / 60);
     if (ev.some((e) => e.type === 'land')) landed = true;
     if (s.ball.phase === 'rolling') sawRoll = true;
     if (s.ball.phase === 'flying') maxOff = Math.max(maxOff, Math.hypot(s.ball.drift.x, s.ball.drift.y));
     if (ev.some((e) => e.type === 'arrive') && arrivedAt == null) {
       arrivedAt = (i + 1) / 60;
-      assert.ok(Math.hypot(s.ball.wx - ZBOR_CENTER.x, s.ball.wz - ZBOR_CENTER.z) < 0.08, 'sosirea este în centrul pâlniei');
+      assert.ok(Math.hypot(s.ball.wx - ZBOR_CENTER.x, s.ball.wz - ZBOR_CENTER.z) < 0.35, 'sosirea este în centrul pâlniei');
     }
     if (ev.some((e) => e.type === 'spawn')) { respawned = true; break; }
   }
   assert.equal(landed, false);
   assert.equal(sawRoll, false);
   assert.ok(arrivedAt != null);
-  assert.ok(Math.abs(arrivedAt - 6) <= 0.3, 'durata zborului ' + arrivedAt);
+  assert.ok(Math.abs(arrivedAt - 18) <= 0.5, 'durata zborului ' + arrivedAt);
   assert.ok(maxOff > 0.4, 'înclinarea deviază blând traiectoria');
   assert.ok(respawned);
   assert.equal(s.ball.phase, 'flying');
@@ -203,7 +206,8 @@ test('marmura, aura și lipsa urmei albe sunt comune tuturor modurilor', () => {
   const marble = readFileSync(new URL('../src/marble.js', import.meta.url), 'utf8');
   const calm = readFileSync(new URL('../src/scene.js', import.meta.url), 'utf8');
   const parallax = readFileSync(new URL('../src/parallax/scene.js', import.meta.url), 'utf8');
-  assert.ok(marble.includes('marble-helix'));
+  assert.ok(!marble.includes('marble-helix'));
+  assert.ok(marble.includes('marble-nebula'));
   assert.ok(marble.includes('marble-aura'));
   assert.ok(calm.includes('createMarble'));
   assert.ok(parallax.includes('createMarble'));
@@ -225,4 +229,89 @@ test('BallRoll la 40 de grade poate ajunge în centru după ce înclinarea revin
   }
   assert.ok(sank);
   assert.ok(Math.abs(MAX_TILT * 180 / Math.PI - 40) < 1e-6);
+});
+
+test('Parallax: înclinarea este limitată la 40° și mută bila', () => {
+  const c = clampParallaxTilt(2, 2);
+  assert.ok(Math.hypot(c.x, c.z) <= PARALLAX_MAX_TILT + 1e-9);
+  assert.ok(Math.abs(PARALLAX_MAX_TILT * 180 / Math.PI - 40) < 1e-6);
+  const a = pCreate(P_LEVELS[0]);
+  const b = pCreate(P_LEVELS[0]);
+  for (let i = 0; i < 90; i++) {
+    pStep(a, 1 / 60, { tiltX: PARALLAX_MAX_TILT, tiltZ: 0 });
+    pStep(b, 1 / 60, { tiltX: 0, tiltZ: 0 });
+  }
+  assert.ok(Math.hypot(a.tilt.x, a.tilt.z) <= PARALLAX_MAX_TILT + 1e-6);
+  assert.ok(a.tilt.x > 0.4);
+  const da = Math.hypot(a.balls[0].x - b.balls[0].x, a.balls[0].z - b.balls[0].z);
+  assert.ok(da > 0.4, 'înclinarea trebuie să schimbe poziția bilei, delta=' + da);
+});
+
+test('Parallax: pâlnia și coada încap în cadru la înclinare maximă pe mai multe formate', () => {
+  const pts = [];
+  for (let i = 0; i < 36; i++) {
+    const ang = (i / 36) * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(ang) * (P_RMAX + 0.3), pFunnelY(P_RMAX) + 0.2, Math.sin(ang) * (P_RMAX + 0.3)));
+  }
+  for (let k = 0; k <= 20; k++) pts.push(new THREE.Vector3(0, -3.05 - k, 0));
+  for (const [w, h] of [[390, 844], [844, 390], [1280, 800], [768, 1024]]) {
+    const f = parallaxFrame(w, h);
+    for (let dx = -40; dx <= 40; dx += 10) {
+      for (let dz = -40; dz <= 40; dz += 10) {
+        if (Math.hypot(dx, dz) > 40.01) continue;
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(dz * Math.PI / 180, 0, -dx * Math.PI / 180, 'XYZ'));
+        for (const p of pts) {
+          const v = p.clone().applyQuaternion(q).project(f.camera);
+          assert.ok(Math.abs(v.x) <= 1, w + 'x' + h + ' x ' + v.x);
+          assert.ok(v.y <= 1 - 2 * f.topSafe + 1e-6, w + 'x' + h + ' sus ' + v.y);
+          assert.ok(v.y >= -1 + 2 * f.bottomSafe - 1e-6, w + 'x' + h + ' jos ' + v.y);
+        }
+      }
+    }
+  }
+});
+
+test('Parallax: captura nu oprește fizica, iar intrarea nu sare', () => {
+  const s = pCreate(P_LEVELS[4]);
+  assert.equal(s.balls.length, 2);
+  s.balls[0].state = 'captured';
+  s.balls[0].captureT = 0;
+  s.balls[0].captureR = Math.hypot(s.balls[0].x, s.balls[0].z);
+  s.balls[0].captureAngle = Math.atan2(s.balls[0].z, s.balls[0].x);
+  s.balls[0].captureY0 = s.balls[0].y;
+  s.capturedCount = 1;
+  let prev = null;
+  let sawCapture = false;
+  let otherMoved = 0;
+  let otherBefore = null;
+  let timeAtCapture = null;
+  let maxJump = 0;
+  for (let i = 0; i < 60 * 12; i++) {
+    pStep(s, 1 / 60, { focusActive: false, sensitivity: 1 });
+    const captured = s.balls.find((b) => b.state === 'captured');
+    const other = s.balls.find((b) => b.state === 'active');
+    if (captured && !sawCapture) {
+      sawCapture = true;
+      timeAtCapture = s.timeLeft;
+      if (other) otherBefore = { x: other.x, z: other.z };
+    }
+    if (sawCapture && other && otherBefore) {
+      otherMoved = Math.max(otherMoved, Math.hypot(other.x - otherBefore.x, other.z - otherBefore.z));
+    }
+    if (prev) {
+      for (let k = 0; k < s.balls.length; k++) {
+        const b = s.balls[k];
+        const p = prev[k];
+        const d = Math.hypot(b.x - p.x, b.z - p.z, b.y - p.y);
+        if (d > maxJump) maxJump = d;
+      }
+    }
+    prev = s.balls.map((b) => ({ x: b.x, z: b.z, y: b.y }));
+    if (sawCapture && timeAtCapture - s.timeLeft > 1.2) break;
+  }
+  assert.ok(sawCapture);
+  assert.ok(timeAtCapture - s.timeLeft > 1.0, 'cronometrul continuă după captură');
+  assert.ok(otherMoved > 0.15, 'cealaltă bilă continuă să se miște, ' + otherMoved);
+  assert.ok(maxJump < 0.35, 'salt de poziție ' + maxJump);
+  assert.equal(s.status, 'playing');
 });

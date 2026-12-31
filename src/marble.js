@@ -1,4 +1,4 @@
-// Bilă comună: marmură de sticlă transparentă cu helix animat și aură de emanație pozitivă
+// Bilă comună: marmură de sticlă transparentă cu nebuloasă calmă și aură de emanație pozitivă
 import * as THREE from 'three';
 
 const GLASS_VERT = /* glsl */ `
@@ -33,7 +33,7 @@ const GLASS_FRAG = /* glsl */ `
     float spec2 = pow(max(dot(n, normalize(vec3(0.6, 0.2, 0.7) + v)), 0.0), 18.0);
     col += vec3(1.0) * spec * 0.95;
     col += vec3(1.0, 0.86, 0.95) * spec2 * 0.22;
-    float alpha = 0.16 + fres * 0.62 + spec * 0.35;
+    float alpha = 0.08 + fres * 0.55 + spec * 0.3;
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
   }
 `;
@@ -60,17 +60,6 @@ function auraGlow() {
   return sharedGlow;
 }
 
-function helixCurve(radius, height, turns, phase) {
-  const pts = [];
-  const n = 96;
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const a = t * Math.PI * 2 * turns + phase;
-    pts.push(new THREE.Vector3(Math.cos(a) * radius, (t - 0.5) * height, Math.sin(a) * radius));
-  }
-  return new THREE.CatmullRomCurve3(pts);
-}
-
 export function createMarble(radius = 0.34) {
   const group = new THREE.Group();
   group.name = 'marble';
@@ -91,40 +80,82 @@ export function createMarble(radius = 0.34) {
   glass.name = 'marble-glass';
   group.add(glass);
 
-  const helixGroup = new THREE.Group();
-  helixGroup.name = 'marble-helix';
-  const helixR = radius * 0.46;
-  const helixH = radius * 1.45;
-  const colors = [0xff2ec8, 0x9b4dff, 0xff6ad5];
-  for (let i = 0; i < 2; i++) {
-    const tube = new THREE.Mesh(
-      new THREE.TubeGeometry(helixCurve(helixR, helixH, 2.4, i * Math.PI), 80, radius * 0.09, 7, false),
-      new THREE.MeshBasicMaterial({
-        color: colors[i],
-        transparent: true,
-        opacity: 1,
-        toneMapped: false,
-      })
-    );
-    tube.name = 'marble-helix-strand';
-    helixGroup.add(tube);
-  }
-  // punți fine între fire, ca o dublă elice
-  const rungCount = 10;
-  for (let i = 0; i < rungCount; i++) {
-    const t = (i + 0.5) / rungCount;
-    const a = t * Math.PI * 2 * 2.4;
-    const y = (t - 0.5) * helixH;
-    const rung = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.018, radius * 0.018, helixR * 2, 5),
-      new THREE.MeshBasicMaterial({ color: 0xffe0ff, transparent: true, opacity: 0.8 })
-    );
-    rung.position.set(0, y, 0);
-    rung.rotation.z = Math.PI / 2;
-    rung.rotation.y = -a;
-    helixGroup.add(rung);
-  }
-  group.add(helixGroup);
+
+  const nebula = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 0.86, 28, 20),
+    new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vLocal;
+        varying vec3 vNormal;
+        varying vec3 vView;
+        void main() {
+          vLocal = normalize(position);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vNormal = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        varying vec3 vLocal;
+        varying vec3 vNormal;
+        varying vec3 vView;
+        float hash(vec3 p) {
+          p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+        float noise(vec3 x) {
+          vec3 i = floor(x);
+          vec3 f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+            mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
+            f.z
+          );
+        }
+        float fbm(vec3 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p = p * 2.02 + vec3(1.7, 9.2, 2.3);
+            a *= 0.5;
+          }
+          return v;
+        }
+        void main() {
+          float t = uTime * 0.045;
+          vec3 p = vLocal * 1.7;
+          float swirl = sin(t * 0.7) * 0.35;
+          p.xz = mat2(cos(swirl), -sin(swirl), sin(swirl), cos(swirl)) * p.xz;
+          float n = fbm(p + vec3(t, -t * 0.6, t * 0.35));
+          float n2 = fbm(p * 1.6 - vec3(t * 0.4, t * 0.2, -t * 0.5));
+          vec3 pearl = vec3(0.98, 0.86, 0.96);
+          vec3 pink = vec3(0.98, 0.42, 0.76);
+          vec3 lav = vec3(0.52, 0.38, 0.95);
+          vec3 col = mix(lav, pink, smoothstep(0.28, 0.72, n));
+          col = mix(col, pearl, smoothstep(0.5, 0.9, n2) * 0.42);
+          float breath = 0.78 + 0.22 * sin(uTime * 0.35);
+          col *= breath;
+          float ndv = clamp(dot(normalize(vNormal), normalize(vView)), 0.0, 1.0);
+          float core = 0.55 + 0.45 * ndv;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    })
+  );
+  nebula.name = 'marble-nebula';
+  nebula.renderOrder = 4;
+  nebula.material.toneMapped = false;
+  nebula.material.depthWrite = false;
+  group.add(nebula);
 
   const aura = new THREE.Group();
   aura.name = 'marble-aura';
@@ -132,11 +163,11 @@ export function createMarble(radius = 0.34) {
     map: auraGlow(),
     color: 0xffc6e8,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.4,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   }));
-  halo.scale.set(radius * 3.6, radius * 3.6, 1);
+  halo.scale.set(radius * 2.6, radius * 2.6, 1);
   halo.name = 'marble-halo';
   aura.add(halo);
 
@@ -190,25 +221,23 @@ export function createMarble(radius = 0.34) {
   aura.add(shell);
   group.add(aura);
 
-  group.userData.parts = { glass, helixGroup, halo, rings, sparks, sparkPos, sparkCount, radius, shell };
+  group.userData.parts = { glass, nebula, halo, rings, sparks, sparkPos, sparkCount, radius, shell };
   return group;
 }
 
 export function updateMarble(group, time) {
   if (!group || !group.userData.parts) return;
-  const { glass, helixGroup, halo, rings, sparks, sparkPos, sparkCount, radius, shell } = group.userData.parts;
+  const { glass, nebula, halo, rings, sparks, sparkPos, sparkCount, radius, shell } = group.userData.parts;
+  if (nebula) nebula.material.uniforms.uTime.value = time;
   if (shell) {
-    const sp = 1 + Math.sin(time * 1.5) * 0.06;
+    const sp = 1 + Math.sin(time * 0.55) * 0.04;
     shell.scale.setScalar(sp);
-    shell.material.opacity = 0.12 + Math.sin(time * 1.5) * 0.05;
+    shell.material.opacity = 0.10 + Math.sin(time * 0.55) * 0.03;
   }
   glass.material.uniforms.uTime.value = time;
-  helixGroup.rotation.y = time * 1.15;
-  helixGroup.rotation.z = Math.sin(time * 0.45) * 0.25;
-  helixGroup.rotation.x = 0.35 + Math.sin(time * 0.32) * 0.12;
-  const pulse = 1 + Math.sin(time * 1.7) * 0.08;
+        const pulse = 1 + Math.sin(time * 0.6) * 0.045;
   halo.scale.set(radius * 3.6 * pulse, radius * 3.6 * pulse, 1);
-  halo.material.opacity = 0.58 + Math.sin(time * 1.7) * 0.14;
+  halo.material.opacity = 0.28 + Math.sin(time * 0.55) * 0.05;
   for (const ring of rings) {
     const u = (ring.userData.phase + time * 0.28) % 1;
     const s = 0.85 + u * 0.7;
@@ -217,7 +246,7 @@ export function updateMarble(group, time) {
     ring.lookAt(ring.parent.parent ? ring.parent.parent.position : ring.position);
   }
   for (let i = 0; i < sparkCount; i++) {
-    const u = (i / sparkCount + time * 0.18) % 1;
+    const u = (i / sparkCount + time * 0.07) % 1;
     const a = i * 2.399 + time * 0.35;
     const rr = radius * (1.3 + u * 2.4);
     sparkPos[i * 3] = Math.cos(a) * rr;
@@ -225,5 +254,5 @@ export function updateMarble(group, time) {
     sparkPos[i * 3 + 2] = Math.sin(a) * rr;
   }
   sparks.geometry.attributes.position.needsUpdate = true;
-  sparks.material.opacity = 0.7 + Math.sin(time * 2.1) * 0.2;
+  sparks.material.opacity = 0.38 + Math.sin(time * 0.7) * 0.1;
 }

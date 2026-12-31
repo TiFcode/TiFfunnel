@@ -8,7 +8,7 @@ export const MAX_FRAME_DT = 0.12;
 export const SPRING_OMEGA = 3.4;
 export const FLIGHT_DURATION = 2.35;
 // Zbor v4: zbor direct spre centrul pâlniei, ~6 secunde
-export const ZBOR_FLIGHT_DURATION = 6.0;
+export const ZBOR_FLIGHT_DURATION = 18.0;
 export const ZBOR_SINK_DURATION = 2.4;
 export const ZBOR_PAUSE = 1.3;
 export const ZBOR_START = { x: 0, y: 4.55, z: 12.8 };

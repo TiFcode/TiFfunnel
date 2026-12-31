@@ -291,7 +291,7 @@ export function mountCalmMode({ initialSubmode, canvas, onSelectMode }) {
       }
       audio.updateRolling(state.ball.speed, state.ball.phase === 'sinking' || state.ball.phase === 'waiting');
       if (submode === 'zbor' && audio.updateFlight) {
-        const ft = state.ball.phase === 'flying' ? Math.min(1, state.ball.flightT / 6) : (state.ball.phase === 'sinking' ? 1 : 0);
+        const ft = state.ball.phase === 'flying' ? Math.min(1, state.ball.flightT / 18) : (state.ball.phase === 'sinking' ? 1 : 0);
         audio.updateFlight(state.ball.phase === 'flying', ft);
       }
     } else if (playPhase === 'menu') {

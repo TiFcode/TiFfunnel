@@ -8,9 +8,9 @@
 
 Atinge sau fă click oriunde pe ecran în timpul jocului pentru a afișa discret butonul de **Setări (⚙️)**, de unde poți alege între cele trei moduri (alegerea se salvează în `localStorage`):
 
-1. **Zbor** *(implicit)* — Bila pornește mare, în prim-plan, dinspre tine, și zboară circa 6 secunde direct spre lumina din centrul pâlniei, micșorându-se firesc cu perspectiva. Nu mai aterizează și nu se mai rostogolește pe suprafață: intră în centrul luminos, coboară lin, apoi urmează o pauză calmă și bila următoare. Înclinarea telefonului (sau mouse-ul și săgețile) schimbă doar zborul bilei, printr-o derivă blândă care revine mereu în centru; pâlnia nu se mai înclină în acest mod. Bolul și coada ascuțită se unduiesc continuu, organic, iar spre sosire gura pâlniei se deschide, se întinde spre bilă și o atrage ușor. Fără obstacole, fără punctaj, fără stres; doar armonie sonoră.
+1. **Zbor** *(implicit)* — Bila pornește mare, în prim-plan, dinspre tine, și zboară circa 18 secunde direct spre lumina din centrul pâlniei, micșorându-se firesc cu perspectiva. Nu mai aterizează și nu se mai rostogolește pe suprafață: intră în centrul luminos, coboară lin, apoi urmează o pauză calmă și bila următoare. Înclinarea telefonului (sau mouse-ul și săgețile) schimbă doar zborul bilei, printr-o derivă blândă care revine mereu în centru; pâlnia nu se mai înclină în acest mod. Bolul și coada ascuțită se unduiesc continuu, organic, iar spre sosire gura pâlniei se deschide, se întinde spre bilă și o atrage ușor. Fără obstacole, fără punctaj, fără stres; doar armonie sonoră.
 2. **BallRoll** — Aceeași experiență calmă cu pâlnia înclinată fluid (≤20°) și coadă ascuțită, dar bila pornește direct pe pâlnie.
-3. **Parallax** — Prima versiune publicată, cu 12 niveluri, obstacole, inele de combo, scor, cronometru și control mental. La start apare mesajul „Atinge ecranul”. Sunetul de intrare în pâlnie este un acord luminos, iar atingerile de obstacole, margine și inele sunt suave. Obstacolele resping bila lin, ca o pernă. După captură, bila coboară câteva secunde printr-un tunel transwarp care se îngustează, se unduiește și are valuri pe suprafață, apoi urmează fluxul de nivel ca înainte.
+3. **Parallax** — Prima versiune publicată, cu 12 niveluri, obstacole, inele de combo, scor, cronometru și control mental. La start apare mesajul „Atinge ecranul”. Sunetul de intrare în pâlnie este un acord luminos, iar atingerile de obstacole, margine și inele sunt suave. Obstacolele resping bila lin, ca o pernă. Pâlnia se înclină după telefon (sau săgeți / WASD pe calculator, cel mult 40° pe toate axele) și rămâne întreagă în ecran, inclusiv coada, pe telefon vertical, orizontal și pe desktop. Cursorul rămâne atracția mentală. După captură jocul nu se oprește: celelalte bile, cronometrul și fizica continuă, iar rezultatul nivelului apare după secvența picture-in-picture. Bila intră în spirală lină, fără salt, și coboară prin gaură spre coadă. Captura coboară câteva secunde printr-un tunel transwarp care se îngustează, se unduiește și are valuri pe suprafață, apoi urmează fluxul de nivel ca înainte.
 
 ## Controale
 
@@ -44,3 +44,8 @@ npm test
 - **BallRoll:** înclinarea pâlniei poate ajunge la 40°.
 - **Parallax:** la captură, vederea principală rămâne din exterior, iar un cadru picture-in-picture arată apropierea din spatele bilei prin tunelul transwarp.
 - Unghiul maxim de înclinare a pâlniei este 40°. În Zbor, pâlnia nu se înclină după telefon; mișcarea ei organică și aplecarea de atracție rămân sub 40°. Parallax nu înclină pâlnia după control, deci limita de 40° se aplică acolo unde pâlnia chiar se înclină.
+
+
+## v7
+
+Bila este o marmură de sticlă cu o nebuloasă calmă, roz-lavandă-perlă, fără helix. Aura pulsează mai lent și mai discret. Zborul durează circa 18 secunde.

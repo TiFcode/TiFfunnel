@@ -2,6 +2,13 @@
 import { R_MAX } from './levels.js';
 
 export const BALL_RADIUS = 0.34;
+export const PARALLAX_MAX_TILT = (40 * Math.PI) / 180;
+
+export function clampParallaxTilt(tx, tz, maxTilt = PARALLAX_MAX_TILT) {
+  const m = Math.hypot(tx, tz);
+  if (m > maxTilt && m > 1e-9) return { x: (tx / m) * maxTilt, z: (tz / m) * maxTilt };
+  return { x: tx, z: tz };
+}
 export const MAX_SUBSTEP = 0.01;
 export const MAX_FRAME_DT = 0.12;
 
@@ -96,6 +103,9 @@ export function createLevelState(level) {
     zones,
     capturedCount: 0,
     status: 'playing', // 'playing' | 'won' | 'lost'
+    tilt: { x: 0, z: 0 },
+    tiltVel: { x: 0, z: 0 },
+    tiltTarget: { x: 0, z: 0 },
     focusX: 0,
     focusZ: 0,
     focusActive: false,
@@ -104,12 +114,18 @@ export function createLevelState(level) {
 
 export function stepPhysics(state, rawDt, input = {}) {
   const events = [];
-  if (state.status !== 'playing') return events;
+  if (state.status !== 'playing' && state.status !== 'won') return events;
+  const wonAlready = state.status === 'won';
 
   const dtTotal = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
   if (dtTotal <= 0) return events;
 
   const sensitivity = input.sensitivity ?? 1.0;
+  if (input.tiltX != null || input.tiltZ != null) {
+    const c = clampParallaxTilt(input.tiltX || 0, input.tiltZ || 0);
+    state.tiltTarget.x = c.x;
+    state.tiltTarget.z = c.z;
+  }
   state.focusActive = Boolean(input.focusActive);
   if (state.focusActive) {
     // Limităm ținta în interiorul pâlniei
@@ -140,6 +156,20 @@ export function stepPhysics(state, rawDt, input = {}) {
       }
     }
 
+    // Înclinarea pâlniei, amortizată critic, max 40°
+    {
+      const omega = 3.2;
+      const axT = omega * omega * (state.tiltTarget.x - state.tilt.x) - 2 * omega * state.tiltVel.x;
+      const azT = omega * omega * (state.tiltTarget.z - state.tilt.z) - 2 * omega * state.tiltVel.z;
+      state.tiltVel.x += axT * dt;
+      state.tiltVel.z += azT * dt;
+      state.tilt.x += state.tiltVel.x * dt;
+      state.tilt.z += state.tiltVel.z * dt;
+      const c = clampParallaxTilt(state.tilt.x, state.tilt.z);
+      state.tilt.x = c.x;
+      state.tilt.z = c.z;
+    }
+
     // Actualizează obstacolele orbitale
     for (const bp of state.bumpers) {
       if (bp.orbitSpeed !== 0) {
@@ -158,11 +188,19 @@ export function stepPhysics(state, rawDt, input = {}) {
     for (const ball of state.balls) {
       if (ball.state === 'captured') {
         ball.captureT += dt;
-        ball.captureAngle += (6.0 + ball.captureT * 10.0) * dt;
-        ball.captureR = Math.max(0.05, ball.captureR * Math.exp(-dt * 4.2));
+        // Spirală lină care accelerează treptat, fără salt de poziție
+        const spin = 2.2 + Math.min(4.5, ball.captureT * 1.6);
+        ball.captureAngle += spin * dt;
+        const shrink = 1 - Math.exp(-dt * 1.15);
+        ball.captureR = Math.max(0.04, ball.captureR * (1 - shrink));
         ball.x = Math.cos(ball.captureAngle) * ball.captureR;
         ball.z = Math.sin(ball.captureAngle) * ball.captureR;
-        ball.y = funnelY(Math.max(0.25, ball.captureR)) - ball.captureT * 5.2;
+        const sink = ball.captureT * ball.captureT * 0.42;
+        const surface = funnelY(Math.max(0.2, ball.captureR)) + ball.radius;
+        const base = ball.captureY0 ?? surface;
+        const follow = Math.min(1, ball.captureT / 0.8);
+        const ease = follow * follow * (3 - 2 * follow);
+        ball.y = base + (surface - base) * ease - Math.min(16, sink);
         continue;
       }
 
@@ -178,6 +216,10 @@ export function stepPhysics(state, rawDt, input = {}) {
       const aGrav = -lvl.gravity * slope / (1 + slope * slope);
       let ax = rx * aGrav;
       let az = rz * aGrav;
+
+      // Înclinarea pâlniei: tilt.x > 0 coboară +X, tilt.z > 0 coboară +Z
+      ax += Math.sin(state.tilt.x) * lvl.gravity * 0.85;
+      az += Math.sin(state.tilt.z) * lvl.gravity * 0.85;
 
       // 2. Rotația vortexului (curent circular hipnotic)
       const spinFactor = lvl.vortexSpin * (1.2 / (0.6 + safeR * 0.25));
@@ -320,6 +362,7 @@ export function stepPhysics(state, rawDt, input = {}) {
         ball.captureT = 0;
         ball.captureAngle = Math.atan2(ball.z, ball.x);
         ball.captureR = Math.max(0.15, newR);
+        ball.captureY0 = ball.y;
         state.capturedCount += 1;
         const pts = Math.round(500 * state.combo);
         state.score += pts;
@@ -364,7 +407,7 @@ export function stepPhysics(state, rawDt, input = {}) {
     }
 
     // Verifică finalul nivelului
-    if (state.capturedCount >= state.balls.length) {
+    if (!wonAlready && state.capturedCount >= state.balls.length) {
       const timeBonus = Math.round(state.timeLeft * 15);
       state.score += timeBonus;
       state.status = 'won';
@@ -372,7 +415,7 @@ export function stepPhysics(state, rawDt, input = {}) {
       break;
     }
 
-    if (state.timeLeft <= 0) {
+    if (!wonAlready && state.timeLeft <= 0) {
       state.status = 'lost';
       events.push({ type: 'levelLost', score: state.score });
       break;

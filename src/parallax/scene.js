@@ -4,6 +4,70 @@ import { R_MAX } from './levels.js';
 import { funnelY, BALL_RADIUS } from './physics.js';
 import { createMarble, updateMarble } from '../marble.js';
 
+
+export const PARALLAX_FRAME_RADIUS = 17.6;
+
+function frameSamples() {
+  const pts = [];
+  const rim = R_MAX + 0.35;
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(a) * rim, funnelY(R_MAX) + 0.25, Math.sin(a) * rim));
+  }
+  for (let k = 0; k <= 24; k++) pts.push(new THREE.Vector3(0, -3.05 - k * 0.85, 0));
+  const out = [];
+  for (let dx = -40; dx <= 40; dx += 8) {
+    for (let dz = -40; dz <= 40; dz += 8) {
+      if (Math.hypot(dx, dz) > 40.01) continue;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((dz * Math.PI) / 180, 0, (-dx * Math.PI) / 180, 'XYZ'));
+      for (const p of pts) out.push(p.clone().applyQuaternion(q));
+    }
+  }
+  return out;
+}
+
+function placeFrameCamera(w, h, dist, shift) {
+  const aspect = w / h;
+  const look = new THREE.Vector3(0, -6.4, 0);
+  const camera = new THREE.PerspectiveCamera(46, aspect, 0.1, Math.max(160, dist + 40));
+  const dir = new THREE.Vector3(0, 0.62, 0.78).normalize();
+  camera.position.copy(look).addScaledVector(dir, dist);
+  camera.lookAt(look);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  camera.position.addScaledVector(up, shift);
+  camera.lookAt(look.clone().addScaledVector(up, shift));
+  camera.updateMatrixWorld(true);
+  camera.updateProjectionMatrix();
+  return camera;
+}
+
+function frameFits(camera, samples, topSafe, bottomSafe) {
+  const top = 1 - 2 * topSafe;
+  const bot = -1 + 2 * bottomSafe;
+  for (const p of samples) {
+    const v = p.clone().project(camera);
+    if (Math.abs(v.x) > 0.98 || v.y > top || v.y < bot || v.z > 1) return false;
+  }
+  return true;
+}
+
+export function parallaxFrame(w, h) {
+  const topSafe = h < 520 ? 0.28 : 0.14;
+  const bottomSafe = 0.05;
+  const samples = frameSamples();
+  let lo = 6;
+  let hi = 180;
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    const cam = placeFrameCamera(w, h, mid, 0);
+    if (frameFits(cam, samples, topSafe, bottomSafe)) hi = mid;
+    else lo = mid;
+  }
+  const dist = hi * 1.03;
+  const camera = placeFrameCamera(w, h, dist, 0);
+  return { camera, radius: PARALLAX_FRAME_RADIUS, topSafe, bottomSafe, dist };
+}
+
 const FUNNEL_VERT = /* glsl */ `
   varying vec3 vWorldPos;
   void main() {
@@ -353,13 +417,23 @@ export class FunnelScene {
     const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    // Pe ecrane portret (mobil) retragem ușor camera ca să încapă toată pâlnia
-    const portraitBoost = w < h ? Math.min(1.55, (h / w) * 0.92) : 1.0;
-    this.camera.position.set(0, 9.8 * portraitBoost, 12.2 * portraitBoost);
-    this.camera.lookAt(0, -1.65, 0);
+    this.fitCamera(w, h);
     this.camera.updateProjectionMatrix();
     this.baseCam.copy(this.camera.position);
-    this.baseLook.set(0, -1.65, 0);
+    this.baseLook.copy(this.frameLook || new THREE.Vector3(0, -6, 0));
+  }
+
+  fitCamera(w, h) {
+    // Sferă care cuprinde pâlnia, coada și înclinarea maximă de 40°
+    const framed = parallaxFrame(w, h);
+    this.camera.fov = framed.camera.fov;
+    this.camera.aspect = framed.camera.aspect;
+    this.camera.near = framed.camera.near;
+    this.camera.far = framed.camera.far;
+    this.camera.position.copy(framed.camera.position);
+    this.camera.quaternion.copy(framed.camera.quaternion);
+    this.frameLook = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).add(this.camera.position);
+    this.camera.updateProjectionMatrix();
   }
 
   _buildStaticEnvironment() {
@@ -533,7 +607,7 @@ export class FunnelScene {
     });
 
     this.funnelMesh = new THREE.Mesh(geo, mat);
-    this.scene.add(this.funnelMesh);
+    this._attach(this.funnelMesh);
 
     // Inelul luminos al orificiului central
     const hrGeo = new THREE.TorusGeometry(holeRadius, 0.09, 16, 64);
@@ -544,7 +618,7 @@ export class FunnelScene {
     this.holeRing = new THREE.Mesh(hrGeo, hrMat);
     this.holeRing.rotation.x = Math.PI / 2;
     this.holeRing.position.y = funnelY(holeRadius) + 0.04;
-    this.scene.add(this.holeRing);
+    this._attach(this.holeRing);
 
     // Portal radiant sub gaură
     const hdGeo = new THREE.CircleGeometry(holeRadius * 1.15, 48);
@@ -560,7 +634,7 @@ export class FunnelScene {
     this.holeDisc = new THREE.Mesh(hdGeo, hdMat);
     this.holeDisc.rotation.x = -Math.PI / 2;
     this.holeDisc.position.y = funnelY(holeRadius) - 0.12;
-    this.scene.add(this.holeDisc);
+    this._attach(this.holeDisc);
   }
 
   loadLevel(state) {
@@ -751,15 +825,11 @@ export class FunnelScene {
       const entry = this.ballEntries[i];
       if (!entry) continue;
       entry.group.position.set(b.x, b.y, b.z);
-      let scale = b.state === 'captured' ? Math.max(0.01, 1 - b.captureT * 1.2) : 1;
-      if (this.tunnelActive && b.state === 'captured') {
-        const travel = Math.min(1, Math.max(0, (this.tunnelT - 0.55) / 3.15));
-        const eased = travel * travel * (3 - 2 * travel);
-        const accel = eased * eased * (3 - 2 * eased) * 0.35 + eased * 0.65;
-        const pt = this._tunnelPoint(accel * 0.92, time);
-        entry.group.position.set(pt.x, pt.y, pt.z);
-        scale = Math.max(0.45, 0.9 - accel * 0.25);
-        if (this.tunnelT > 3.7) scale *= Math.max(0.05, 1 - (this.tunnelT - 3.7) / 0.5);
+      let scale = 1;
+      if (b.state === 'captured') {
+        const k = Math.min(1, b.captureT / 3.6);
+        const ease = k * k * (3 - 2 * k);
+        scale = Math.max(0.12, 1 - ease * 0.82);
       }
       entry.group.scale.setScalar(scale);
       const seeThrough = this.tunnelActive && b.state === 'captured';
@@ -887,8 +957,50 @@ export class FunnelScene {
       b.pts.material.opacity = b.life / b.maxLife;
     }
 
+    this._syncTilt(state);
     this._syncTunnel(dt, time, state);
+    this._pipApproach(state);
     this.renderViews();
+  }
+
+  _attach(obj) {
+    if (this.tiltGroup) this.tiltGroup.add(obj);
+    else this.scene.add(obj);
+  }
+
+  _ensureTiltGroup() {
+    if (this.tiltGroup) return;
+    this.tiltGroup = new THREE.Group();
+    this.scene.add(this.tiltGroup);
+    const movers = [];
+    for (const child of [...this.scene.children]) {
+      if (child === this.tiltGroup || child.isLight || child === this.starfield) continue;
+      movers.push(child);
+    }
+    for (const child of movers) this.tiltGroup.add(child);
+  }
+
+  _syncTilt(state) {
+    this._ensureTiltGroup();
+    const tilt = state.tilt || { x: 0, z: 0 };
+    this.tiltGroup.rotation.order = 'XYZ';
+    this.tiltGroup.rotation.x = tilt.z;
+    this.tiltGroup.rotation.z = -tilt.x;
+  }
+
+  _pipApproach(state) {
+    let nearest = 99;
+    for (const b of state.balls) {
+      if (b.state === 'active') nearest = Math.min(nearest, b.r);
+      if (b.state === 'captured') nearest = 0;
+    }
+    const hole = state.level ? state.level.holeRadius : 1.1;
+    const start = hole + 2.4;
+    const u = Math.max(0, Math.min(1, (start - nearest) / 2.4));
+    this.pipApproach = u;
+    if (u > 0.02 && !this.tunnelActive) this.pipPreview = true;
+    if (this.tunnelActive) this.pipPreview = true;
+    if (!this.tunnelActive && u <= 0.02) this.pipPreview = false;
   }
 
   _syncTunnel(dt, time, state) {
@@ -910,6 +1022,12 @@ export class FunnelScene {
 
     if (!this.tunnelActive) {
       this.tunnelUniforms.uBloom.value = 0;
+      const captured = state.balls.find((b) => b.state === 'captured');
+      const near = captured || state.balls.find((b) => b.state === 'active');
+      if (near) {
+        this.pipCamera.position.set(near.x * 0.4, (near.y || 0) + 4.6, near.z * 0.4 + 5.2);
+        this.pipCamera.lookAt(near.x, near.y || 0, near.z);
+      }
       return;
     }
     const u = Math.min(1, this.tunnelT / this.tunnelDur);
@@ -931,7 +1049,7 @@ export class FunnelScene {
       this.camera.position.copy(this.baseCam);
       this.camera.lookAt(this.baseLook);
     }
-    const camTarget = new THREE.Vector3(ballPt.x, ballPt.y + 2.7, ballPt.z + 0.05);
+    const camTarget = new THREE.Vector3(ballPt.x, ballPt.y + 3.6, ballPt.z + 1.6);
     this.pipCamera.position.copy(camTarget);
     this.pipCamera.lookAt(ahead.x, ahead.y - 0.4, ahead.z);
     this.pipActive = true;
@@ -944,15 +1062,15 @@ export class FunnelScene {
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
     this.renderer.render(this.scene, this.camera);
-    const show = this.tunnelActive;
+    const show = this.tunnelActive || this.pipPreview;
     const frame = document.getElementById('p-pip');
     if (frame) {
       frame.hidden = !show;
       if (show) {
         const u = Math.min(1, this.tunnelT / this.tunnelDur);
-        const fadeIn = Math.min(1, this.tunnelT / 0.45);
-        const fadeOut = u > 0.86 ? Math.max(0, (1 - u) / 0.14) : 1;
-        frame.style.opacity = String(fadeIn * fadeOut);
+        const fadeIn = this.tunnelActive ? Math.max(this.pipApproach || 0, Math.min(1, this.tunnelT / 0.8)) : (this.pipApproach || 0);
+        const fadeOut = this.tunnelActive && u > 0.86 ? Math.max(0, (1 - u) / 0.14) : 1;
+        frame.style.opacity = String(Math.min(1, fadeIn) * fadeOut);
       }
     }
     if (!show) {

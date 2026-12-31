@@ -9,7 +9,10 @@ export class MindControls {
     this.onStatus = onStatus || (() => {});
 
     this.raycaster = new THREE.Raycaster();
-    this.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.8);
+    this.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 6.6);
+    this.tiltQuat = new THREE.Quaternion();
+    this.tiltEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+    this.localHit = new THREE.Vector3();
     this.ndc = new THREE.Vector2();
     this.hit = new THREE.Vector3();
 
@@ -20,6 +23,9 @@ export class MindControls {
 
     // Tastatură
     this.keys = new Set();
+    this.tiltTarget = { x: 0, z: 0 };
+    this.deviceTilt = { x: 0, z: 0 };
+    this.autoTilt = false;
 
     // Tilt (DeviceOrientation)
     this.tiltEnabled = false;
@@ -49,6 +55,8 @@ export class MindControls {
       this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       this.raycaster.setFromCamera(this.ndc, this.camera);
       if (this.raycaster.ray.intersectPlane(this.plane, this.hit)) {
+        this.localHit.copy(this.hit).applyQuaternion(this.tiltQuat.clone().invert());
+        this.hit.copy(this.localHit);
         const r = Math.hypot(this.hit.x, this.hit.z);
         const maxR = R_MAX - 0.25;
         if (r > maxR) {
@@ -121,14 +129,15 @@ export class MindControls {
       this.tiltBaseBeta = e.beta;
       this.tiltBaseGamma = e.gamma;
     }
-    const dGamma = Math.max(-35, Math.min(35, e.gamma - this.tiltBaseGamma));
-    const dBeta = Math.max(-35, Math.min(35, e.beta - this.tiltBaseBeta));
-    const tx = (dGamma / 30) * (R_MAX * 0.85);
-    const tz = (dBeta / 30) * (R_MAX * 0.85);
-    this.focusX += (tx - this.focusX) * 0.25;
-    this.focusZ += (tz - this.focusZ) * 0.25;
-    this.focusActive = true;
-    this.mode = 'tilt';
+    const dGamma = Math.max(-40, Math.min(40, e.gamma - this.tiltBaseGamma));
+    const dBeta = Math.max(-40, Math.min(40, e.beta - this.tiltBaseBeta));
+    const maxTilt = (40 * Math.PI) / 180;
+    const tx = (dGamma / 40) * maxTilt;
+    const tz = (dBeta / 40) * maxTilt;
+    this.deviceTilt.x += (tx - this.deviceTilt.x) * 0.12;
+    this.deviceTilt.z += (tz - this.deviceTilt.z) * 0.12;
+    this.tiltTarget.x = this.deviceTilt.x;
+    this.tiltTarget.z = this.deviceTilt.z;
   }
 
   async setCameraEnabled(enable) {
@@ -175,25 +184,21 @@ export class MindControls {
   }
 
   update(dt) {
-    // 1. Control din tastatură (WASD / Săgeți)
+    // 1. WASD / săgeți înclină pâlnia; cursorul rămâne controlul mental
     let kx = 0;
     let kz = 0;
     if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) kx -= 1;
     if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) kx += 1;
     if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) kz -= 1;
     if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) kz += 1;
+    const maxTilt = (40 * Math.PI) / 180;
     if (kx !== 0 || kz !== 0) {
-      const len = Math.hypot(kx, kz);
-      const speed = 11.5;
-      this.focusX += (kx / len) * speed * dt;
-      this.focusZ += (kz / len) * speed * dt;
-      const r = Math.hypot(this.focusX, this.focusZ);
-      if (r > R_MAX - 0.3) {
-        this.focusX = (this.focusX / r) * (R_MAX - 0.3);
-        this.focusZ = (this.focusZ / r) * (R_MAX - 0.3);
-      }
-      this.focusActive = true;
-      this.mode = 'keys';
+      const len = Math.hypot(kx, kz) || 1;
+      this.tiltTarget.x = (kx / len) * maxTilt;
+      this.tiltTarget.z = (kz / len) * maxTilt;
+    } else if (!this.tiltEnabled) {
+      this.tiltTarget.x *= Math.exp(-dt * 2.2);
+      this.tiltTarget.z *= Math.exp(-dt * 2.2);
     }
 
     // 2. Urmărire cap cu camera frontală (diferențiere de cadre + centroid)
@@ -249,6 +254,23 @@ export class MindControls {
       focusZ: this.focusZ,
       focusActive: this.focusActive,
       sensitivity,
+      tiltX: this.tiltTarget.x,
+      tiltZ: this.tiltTarget.z,
     };
+  }
+
+  setFunnelTilt(tx, tz) {
+    this.tiltEuler.set(tz || 0, 0, -(tx || 0), 'XYZ');
+    this.tiltQuat.setFromEuler(this.tiltEuler);
+    const n = new THREE.Vector3(0, 1, 0).applyQuaternion(this.tiltQuat);
+    const p = new THREE.Vector3(0, -6.6, 0).applyQuaternion(this.tiltQuat);
+    this.plane.setFromNormalAndCoplanarPoint(n, p);
+  }
+
+  recalibrate() {
+    this.tiltBaseBeta = null;
+    this.tiltBaseGamma = null;
+    this.deviceTilt.x = 0;
+    this.deviceTilt.z = 0;
   }
 }
