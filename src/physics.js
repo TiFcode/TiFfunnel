@@ -1,374 +1,212 @@
-// Motor de fizică pur JS pentru suprafața pâlniei 3D — testabil direct în Node
-import { R_MAX } from './levels.js';
+// Fizica bilei în cadrul înclinat al pâlniei — fără obstacole, fără eșec
+import { R_MAX, HOLE_RADIUS } from './levels.js';
 
 export const BALL_RADIUS = 0.34;
+export const MAX_TILT = (20 * Math.PI) / 180;
 export const MAX_SUBSTEP = 0.01;
 export const MAX_FRAME_DT = 0.12;
+export const SPRING_OMEGA = 3.4;
 
-// Profilul pâlniei: y(r) = 0 la marginea exterioară R_MAX și coboară abrupt spre nucleu
 const A = 6.8;
 const B = 0.62;
 const C = 0.85;
 const Y_RIM = -A / (R_MAX * B + C);
+const G = 1.8;
+const ROLL = 5 / 7;
 
 export function funnelY(r) {
-  const rr = Math.max(0.15, r);
+  const rr = Math.max(0.12, r);
   return -A / (rr * B + C) - Y_RIM;
 }
 
-// Panta radială dy/dr > 0 (crește pe măsură ce ne apropiem de centru)
 export function funnelSlope(r) {
-  const rr = Math.max(0.15, r);
+  const rr = Math.max(0.12, r);
   const denom = rr * B + C;
   return (A * B) / (denom * denom);
 }
 
-export function createLevelState(level) {
-  const balls = level.balls.map((b, idx) => {
-    const x = Math.cos(b.angle) * b.r;
-    const z = Math.sin(b.angle) * b.r;
-    const tx = -Math.sin(b.angle);
-    const tz = Math.cos(b.angle);
-    return {
-      id: idx,
-      x,
-      z,
-      vx: tx * (b.tangentSpeed || 0),
-      vz: tz * (b.tangentSpeed || 0),
-      r: b.r,
-      y: funnelY(b.r) + BALL_RADIUS,
-      radius: BALL_RADIUS,
-      state: 'active', // 'active' | 'captured'
-      captureT: 0,
-      captureAngle: b.angle,
-      captureR: b.r,
-      speed: Math.abs(b.tangentSpeed || 0),
-    };
-  });
+export function clampTilt(tx, tz, maxTilt = MAX_TILT) {
+  const m = Math.hypot(tx, tz);
+  if (m > maxTilt && m > 1e-9) {
+    return { x: (tx / m) * maxTilt, z: (tz / m) * maxTilt };
+  }
+  return { x: tx, z: tz };
+}
 
-  const bumpers = level.bumpers.map((bp, idx) => ({
-    id: idx,
-    r: bp.r,
-    angle: bp.angle,
-    radius: bp.radius,
-    orbitSpeed: bp.orbitSpeed || 0,
-    x: Math.cos(bp.angle) * bp.r,
-    z: Math.sin(bp.angle) * bp.r,
-    y: funnelY(bp.r),
-    hitFlash: 0,
-  }));
+export function tiltAngle(tilt) {
+  return Math.hypot(tilt.x, tilt.z);
+}
 
-  const rings = level.rings.map((rg, idx) => ({
-    id: idx,
-    r: rg.r,
-    angle: rg.angle,
-    radius: rg.radius,
-    x: Math.cos(rg.angle) * rg.r,
-    z: Math.sin(rg.angle) * rg.r,
-    y: funnelY(rg.r) + 0.35,
-    collected: false,
-    pulse: 0,
-  }));
+// Arc critic amortizat: fluid, fără oscilații și fără tremur
+export function stepSpring(tilt, vel, target, dt, omega = SPRING_OMEGA) {
+  const ax = omega * omega * (target.x - tilt.x) - 2 * omega * vel.x;
+  const az = omega * omega * (target.z - tilt.z) - 2 * omega * vel.z;
+  vel.x += ax * dt;
+  vel.z += az * dt;
+  tilt.x += vel.x * dt;
+  tilt.z += vel.z * dt;
+  const c = clampTilt(tilt.x, tilt.z);
+  if (c.x !== tilt.x || c.z !== tilt.z) {
+    tilt.x = c.x;
+    tilt.z = c.z;
+    vel.x = 0;
+    vel.z = 0;
+  }
+  return tilt;
+}
 
-  const zones = level.zones.map((zn, idx) => ({
-    id: idx,
-    type: zn.type, // 'repulsor' | 'wind'
-    r: zn.r,
-    angle: zn.angle,
-    radius: zn.radius,
-    strength: zn.strength,
-    dir: zn.dir || 1,
-    x: Math.cos(zn.angle) * zn.r,
-    z: Math.sin(zn.angle) * zn.r,
-    y: funnelY(zn.r),
-  }));
+// R = Rx(alpha) * Rz(gamma), aceeași ordine ca Euler XYZ din Three.js (ry = 0)
+// Convenție: tilt.x > 0 coboară partea +X; tilt.z > 0 coboară partea +Z
+export function gravityInFunnelFrame(tilt, g = G) {
+  const alpha = -tilt.z;
+  const gamma = tilt.x;
+  const ca = Math.cos(alpha);
+  const sa = Math.sin(alpha);
+  const cg = Math.cos(gamma);
+  const sg = Math.sin(gamma);
+  // R^T * (0, -g, 0) = -g * (a doua coloană a lui R)
+  // R = Rx * Rz
+  // coloana 1 a lui Rz: (-sin γ, cos γ, 0)
+  // Rx * acea coloană:
+  const colx = -sg;
+  const coly = ca * cg;
+  const colz = sa * cg;
+  return { x: -g * colx, y: -g * coly, z: -g * colz };
+}
 
+export function createState() {
+  const angle = 0.6;
+  const r = 5.7;
   return {
-    level,
-    timeLeft: level.timeLimit,
-    elapsed: 0,
-    score: 0,
-    combo: 1,
-    comboTimer: 0,
-    balls,
-    bumpers,
-    rings,
-    zones,
-    capturedCount: 0,
-    status: 'playing', // 'playing' | 'won' | 'lost'
-    focusX: 0,
-    focusZ: 0,
-    focusActive: false,
+    tilt: { x: 0, z: 0 },
+    tiltVel: { x: 0, z: 0 },
+    target: { x: 0, z: 0 },
+    ball: {
+      x: Math.cos(angle) * r,
+      z: Math.sin(angle) * r,
+      vx: -Math.sin(angle) * 2.2,
+      vz: Math.cos(angle) * 2.2,
+      r,
+      y: funnelY(r) + BALL_RADIUS,
+      speed: 2.2,
+      phase: 'rolling', // rolling | sinking | waiting
+      sinkT: 0,
+      spawnT: 0,
+    },
+    arrivals: 0,
+    stageIndex: 0,
   };
 }
 
-export function stepPhysics(state, rawDt, input = {}) {
-  const events = [];
-  if (state.status !== 'playing') return events;
+export function setTiltTarget(state, tx, tz) {
+  const c = clampTilt(tx, tz);
+  state.target.x = c.x;
+  state.target.z = c.z;
+}
 
+function spawnBall(ball, arrivals) {
+  const angle = 0.6 + arrivals * 1.7;
+  const r = 5.6;
+  const dir = arrivals % 2 === 0 ? 1 : -1;
+  ball.x = Math.cos(angle) * r;
+  ball.z = Math.sin(angle) * r;
+  ball.vx = -Math.sin(angle) * 2.1 * dir;
+  ball.vz = Math.cos(angle) * 2.1 * dir;
+  ball.r = r;
+  ball.y = funnelY(r) + BALL_RADIUS;
+  ball.speed = 2.1;
+  ball.phase = 'rolling';
+  ball.sinkT = 0;
+  ball.spawnT = 0;
+}
+
+export function stepWorld(state, rawDt) {
+  const events = [];
   const dtTotal = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
   if (dtTotal <= 0) return events;
-
-  const sensitivity = input.sensitivity ?? 1.0;
-  state.focusActive = Boolean(input.focusActive);
-  if (state.focusActive) {
-    // Limităm ținta în interiorul pâlniei
-    const fr = Math.hypot(input.focusX || 0, input.focusZ || 0);
-    const maxF = R_MAX - 0.3;
-    if (fr > maxF && fr > 1e-5) {
-      state.focusX = (input.focusX / fr) * maxF;
-      state.focusZ = (input.focusZ / fr) * maxF;
-    } else {
-      state.focusX = input.focusX || 0;
-      state.focusZ = input.focusZ || 0;
-    }
-  }
-
   const steps = Math.max(1, Math.ceil(dtTotal / MAX_SUBSTEP));
   const dt = dtTotal / steps;
-  const lvl = state.level;
 
   for (let s = 0; s < steps; s++) {
-    state.elapsed += dt;
-    state.timeLeft = Math.max(0, state.timeLeft - dt);
+    stepSpring(state.tilt, state.tiltVel, state.target, dt);
+    const ball = state.ball;
 
-    if (state.comboTimer > 0) {
-      state.comboTimer -= dt;
-      if (state.comboTimer <= 0) {
-        state.combo = 1;
-        state.comboTimer = 0;
+    if (ball.phase === 'sinking') {
+      ball.sinkT += dt;
+      ball.spawnT = ball.sinkT;
+      const k = Math.min(1, ball.sinkT / 2.4);
+      ball.r = Math.max(0.02, ball.r * Math.exp(-dt * 1.6));
+      const ang = Math.atan2(ball.z, ball.x) + dt * (1.2 + k * 1.4);
+      ball.x = Math.cos(ang) * ball.r;
+      ball.z = Math.sin(ang) * ball.r;
+      ball.y = funnelY(Math.max(0.2, ball.r)) - k * 2.6;
+      ball.speed *= Math.exp(-dt * 1.5);
+      if (ball.sinkT >= 2.6) {
+        state.arrivals += 1;
+        spawnBall(ball, state.arrivals);
+        events.push({ type: 'spawn' });
       }
+      continue;
     }
 
-    // Actualizează obstacolele orbitale
-    for (const bp of state.bumpers) {
-      if (bp.orbitSpeed !== 0) {
-        bp.angle += bp.orbitSpeed * dt;
-        bp.x = Math.cos(bp.angle) * bp.r;
-        bp.z = Math.sin(bp.angle) * bp.r;
-      }
-      if (bp.hitFlash > 0) bp.hitFlash = Math.max(0, bp.hitFlash - dt * 3.5);
+    const r = Math.hypot(ball.x, ball.z);
+    const safeR = Math.max(r, 1e-4);
+    const slope = funnelSlope(safeR);
+    const nx0 = -slope * (ball.x / safeR);
+    const nz0 = -slope * (ball.z / safeR);
+    const nlen = Math.hypot(nx0, 1, nz0);
+    const nx = nx0 / nlen;
+    const ny = 1 / nlen;
+    const nz = nz0 / nlen;
+
+    const gl = gravityInFunnelFrame(state.tilt);
+    const gn = gl.x * nx + gl.y * ny + gl.z * nz;
+    let ax = (gl.x - nx * gn) * ROLL;
+    let az = (gl.z - nz * gn) * ROLL;
+
+    ball.vx += ax * dt;
+    ball.vz += az * dt;
+    const damp = Math.exp(-0.16 * dt);
+    ball.vx *= damp;
+    ball.vz *= damp;
+
+    const sp = Math.hypot(ball.vx, ball.vz);
+    const maxSpeed = 7.5;
+    if (sp > maxSpeed) {
+      ball.vx = (ball.vx / sp) * maxSpeed;
+      ball.vz = (ball.vz / sp) * maxSpeed;
     }
 
-    for (const rg of state.rings) {
-      if (rg.pulse > 0) rg.pulse = Math.max(0, rg.pulse - dt * 2.5);
+    ball.x += ball.vx * dt;
+    ball.z += ball.vz * dt;
+
+    let nr = Math.hypot(ball.x, ball.z);
+    const rim = R_MAX - BALL_RADIUS;
+    if (nr > rim) {
+      const ux = ball.x / nr;
+      const uz = ball.z / nr;
+      ball.x = ux * rim;
+      ball.z = uz * rim;
+      const vn = ball.vx * ux + ball.vz * uz;
+      if (vn > 0) {
+        ball.vx -= 1.35 * vn * ux;
+        ball.vz -= 1.35 * vn * uz;
+      }
+      nr = rim;
     }
 
-    // Fizica fiecărei bile
-    for (const ball of state.balls) {
-      if (ball.state === 'captured') {
-        ball.captureT += dt;
-        ball.captureAngle += (6.0 + ball.captureT * 10.0) * dt;
-        ball.captureR = Math.max(0.05, ball.captureR * Math.exp(-dt * 4.2));
-        ball.x = Math.cos(ball.captureAngle) * ball.captureR;
-        ball.z = Math.sin(ball.captureAngle) * ball.captureR;
-        ball.y = funnelY(Math.max(0.25, ball.captureR)) - ball.captureT * 5.2;
-        continue;
-      }
+    ball.r = nr;
+    ball.y = funnelY(nr) + BALL_RADIUS;
+    ball.speed = Math.hypot(ball.vx, ball.vz);
+    ball.spawnT += dt;
 
-      const r = Math.hypot(ball.x, ball.z);
-      const safeR = Math.max(r, 1e-4);
-      const rx = ball.x / safeR;
-      const rz = ball.z / safeR;
-      const tx = -rz;
-      const tz = rx;
-
-      // 1. Gravitația pe suprafața curbată a pâlniei
-      const slope = funnelSlope(safeR);
-      const aGrav = -lvl.gravity * slope / (1 + slope * slope);
-      let ax = rx * aGrav;
-      let az = rz * aGrav;
-
-      // 2. Rotația vortexului (curent circular hipnotic)
-      const spinFactor = lvl.vortexSpin * (1.2 / (0.6 + safeR * 0.25));
-      ax += tx * spinFactor;
-      az += tz * spinFactor;
-
-      // 3. Control mental — forță de atracție lină către punctul de concentrare
-      if (state.focusActive) {
-        const dx = state.focusX - ball.x;
-        const dz = state.focusZ - ball.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.02) {
-          const pull = lvl.mindStrength * sensitivity * (1 - Math.exp(-dist / 1.65));
-          ax += (dx / dist) * pull;
-          az += (dz / dist) * pull;
-        }
-      }
-
-      // 4. Zone de respingere și curenți astrali
-      for (const zn of state.zones) {
-        const dx = ball.x - zn.x;
-        const dz = ball.z - zn.z;
-        const d = Math.hypot(dx, dz);
-        if (d < zn.radius) {
-          const falloff = 1 - d / zn.radius;
-          if (zn.type === 'repulsor') {
-            const nx = d > 1e-4 ? dx / d : rx;
-            const nz = d > 1e-4 ? dz / d : rz;
-            ax += nx * zn.strength * (0.45 + 0.55 * falloff);
-            az += nz * zn.strength * (0.45 + 0.55 * falloff);
-          } else if (zn.type === 'wind') {
-            ax += tx * zn.dir * zn.strength * (0.4 + 0.6 * falloff);
-            az += tz * zn.dir * zn.strength * (0.4 + 0.6 * falloff);
-          }
-        }
-      }
-
-      // Integrare semi-implicită Euler + frecare de rulare
-      ball.vx += ax * dt;
-      ball.vz += az * dt;
-
-      const damping = Math.exp(-0.52 * dt);
-      ball.vx *= damping;
-      ball.vz *= damping;
-
-      // Limită realistă de viteză
-      const speed = Math.hypot(ball.vx, ball.vz);
-      const maxSpeed = 16.5;
-      if (speed > maxSpeed) {
-        ball.vx = (ball.vx / speed) * maxSpeed;
-        ball.vz = (ball.vz / speed) * maxSpeed;
-      }
-
-      ball.x += ball.vx * dt;
-      ball.z += ball.vz * dt;
-
-      // 5. Coliziune cu marginea exterioară a pâlniei
-      let newR = Math.hypot(ball.x, ball.z);
-      const rimLimit = R_MAX - ball.radius;
-      if (newR > rimLimit) {
-        const nx = ball.x / newR;
-        const nz = ball.z / newR;
-        ball.x = nx * rimLimit;
-        ball.z = nz * rimLimit;
-        const vDotN = ball.vx * nx + ball.vz * nz;
-        if (vDotN > 0) {
-          ball.vx -= 1.65 * vDotN * nx;
-          ball.vz -= 1.65 * vDotN * nz;
-          if (vDotN > 1.2) {
-            events.push({ type: 'rim', x: ball.x, y: funnelY(rimLimit), z: ball.z, intensity: Math.min(1, vDotN / 8) });
-          }
-        }
-        newR = rimLimit;
-      }
-
-      // 6. Coliziuni cu cristalele / bumpers
-      for (const bp of state.bumpers) {
-        const dx = ball.x - bp.x;
-        const dz = ball.z - bp.z;
-        const d = Math.hypot(dx, dz);
-        const minD = ball.radius + bp.radius;
-        if (d < minD && d > 1e-5) {
-          const nx = dx / d;
-          const nz = dz / d;
-          ball.x = bp.x + nx * minD;
-          ball.z = bp.z + nz * minD;
-
-          // Viteza obstacolului orbital
-          const bvx = -Math.sin(bp.angle) * bp.r * bp.orbitSpeed;
-          const bvz = Math.cos(bp.angle) * bp.r * bp.orbitSpeed;
-          const rvx = ball.vx - bvx;
-          const rvz = ball.vz - bvz;
-          const relN = rvx * nx + rvz * nz;
-          if (relN < 0) {
-            const restitution = 0.88;
-            ball.vx -= (1 + restitution) * relN * nx;
-            ball.vz -= (1 + restitution) * relN * nz;
-            // Mic impuls suplimentar pentru senzație elastică
-            ball.vx += nx * 1.1;
-            ball.vz += nz * 1.1;
-          }
-          bp.hitFlash = 1;
-          events.push({ type: 'bumper', x: bp.x + nx * bp.radius, y: funnelY(bp.r) + 0.3, z: bp.z + nz * bp.radius, intensity: Math.min(1, Math.abs(relN) / 7) });
-        }
-      }
-
-      // 7. Inele de rezonanță (bonus combo)
-      for (const rg of state.rings) {
-        if (rg.collected) continue;
-        const d = Math.hypot(ball.x - rg.x, ball.z - rg.z);
-        if (d < rg.radius + ball.radius * 0.4) {
-          rg.collected = true;
-          rg.pulse = 1;
-          const pts = Math.round(150 * state.combo);
-          state.score += pts;
-          state.combo = Math.min(8, state.combo + 1);
-          state.comboTimer = 8.0;
-          events.push({ type: 'ring', x: rg.x, y: rg.y, z: rg.z, points: pts, combo: state.combo });
-        }
-      }
-
-      // Actualizează coordonatele finale ale bilei
-      newR = Math.hypot(ball.x, ball.z);
-      ball.r = newR;
-      ball.y = funnelY(newR) + ball.radius;
-      ball.speed = Math.hypot(ball.vx, ball.vz);
-
-      // 8. Captura în centrul vortexului
-      if (newR <= lvl.holeRadius + ball.radius * 0.25) {
-        ball.state = 'captured';
-        ball.captureT = 0;
-        ball.captureAngle = Math.atan2(ball.z, ball.x);
-        ball.captureR = Math.max(0.15, newR);
-        state.capturedCount += 1;
-        const pts = Math.round(500 * state.combo);
-        state.score += pts;
-        state.combo = Math.min(8, state.combo + 1);
-        state.comboTimer = 8.0;
-        events.push({ type: 'capture', ballId: ball.id, points: pts, combo: state.combo, remaining: state.balls.length - state.capturedCount });
-      }
-    }
-
-    // 9. Coliziuni bilă-bilă (pe nivelurile cu 2-3 bile)
-    for (let i = 0; i < state.balls.length; i++) {
-      const a = state.balls[i];
-      if (a.state !== 'active') continue;
-      for (let j = i + 1; j < state.balls.length; j++) {
-        const b = state.balls[j];
-        if (b.state !== 'active') continue;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const d = Math.hypot(dx, dz);
-        const minD = a.radius + b.radius;
-        if (d < minD && d > 1e-5) {
-          const nx = dx / d;
-          const nz = dz / d;
-          const overlap = (minD - d) * 0.5;
-          a.x -= nx * overlap;
-          a.z -= nz * overlap;
-          b.x += nx * overlap;
-          b.z += nz * overlap;
-          const rvx = b.vx - a.vx;
-          const rvz = b.vz - a.vz;
-          const relN = rvx * nx + rvz * nz;
-          if (relN < 0) {
-            const imp = -0.92 * relN;
-            a.vx -= imp * nx;
-            a.vz -= imp * nz;
-            b.vx += imp * nx;
-            b.vz += imp * nz;
-            events.push({ type: 'ballHit', x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, z: (a.z + b.z) * 0.5, intensity: Math.min(1, Math.abs(relN) / 6) });
-          }
-        }
-      }
-    }
-
-    // Verifică finalul nivelului
-    if (state.capturedCount >= state.balls.length) {
-      const timeBonus = Math.round(state.timeLeft * 15);
-      state.score += timeBonus;
-      state.status = 'won';
-      events.push({ type: 'levelWon', score: state.score, timeBonus, timeLeft: state.timeLeft });
-      break;
-    }
-
-    if (state.timeLeft <= 0) {
-      state.status = 'lost';
-      events.push({ type: 'levelLost', score: state.score });
-      break;
+    if (nr <= HOLE_RADIUS + BALL_RADIUS * 0.15) {
+      ball.phase = 'sinking';
+      ball.sinkT = 0;
+      ball.vx = 0;
+      ball.vz = 0;
+      events.push({ type: 'arrive' });
     }
   }
-
   return events;
 }

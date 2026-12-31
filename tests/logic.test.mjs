@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, R_MAX } from '../src/levels.js';
-import { funnelY, funnelSlope, createLevelState, stepPhysics } from '../src/physics.js';
-import { loadProgress, saveLevelResult, resetProgress, loadSettings, saveSettings } from '../src/storage.js';
+import {
+  MAX_TILT, clampTilt, tiltAngle, createState, setTiltTarget, stepWorld, stepSpring,
+} from '../src/physics.js';
+import { loadSettings, saveSettings, saveStage, loadStage } from '../src/storage.js';
+import { STAGES } from '../src/levels.js';
 
-function makeMemStorage() {
+function mem() {
   const map = new Map();
   return {
     getItem: (k) => (map.has(k) ? map.get(k) : null),
@@ -14,121 +16,70 @@ function makeMemStorage() {
   };
 }
 
-test('toate cele 12 niveluri sunt definite corect și au dificultate crescătoare', () => {
-  assert.equal(LEVELS.length, 12);
-  for (let i = 0; i < LEVELS.length; i++) {
-    const l = LEVELS[i];
-    assert.equal(l.id, i + 1);
-    assert.ok(l.name.length > 0);
-    assert.ok(l.holeRadius > 0.5 && l.holeRadius < 2);
-    assert.ok(l.balls.length >= 1);
-    assert.ok(l.timeLimit >= 60);
+test('înclinarea este limitată la cel mult 20 de grade', () => {
+  const c = clampTilt(2, -3);
+  assert.ok(tiltAngle(c) <= MAX_TILT + 1e-9);
+  assert.ok(Math.abs(tiltAngle(c) - MAX_TILT) < 1e-9);
+  const s = createState();
+  setTiltTarget(s, 4, 4);
+  assert.ok(tiltAngle(s.target) <= MAX_TILT + 1e-9);
+  for (let i = 0; i < 400; i++) stepWorld(s, 1 / 60);
+  assert.ok(tiltAngle(s.tilt) <= MAX_TILT + 1e-6);
+  assert.ok(tiltAngle(s.tilt) > MAX_TILT * 0.98);
+});
+
+test('netezirea critic amortizată converge spre țintă fără să depășească limita', () => {
+  const tilt = { x: 0, z: 0 };
+  const vel = { x: 0, z: 0 };
+  const target = clampTilt(0.2, -0.1);
+  let prevErr = Math.hypot(target.x, target.z);
+  for (let i = 0; i < 240; i++) {
+    stepSpring(tilt, vel, target, 1 / 60);
+    const err = Math.hypot(target.x - tilt.x, target.z - tilt.z);
+    assert.ok(tiltAngle(tilt) <= MAX_TILT + 1e-9);
+    if (i > 8) assert.ok(err <= prevErr + 0.01);
+    prevErr = err;
   }
-  assert.ok(LEVELS[11].holeRadius < LEVELS[0].holeRadius);
-  assert.ok(LEVELS[11].vortexSpin > LEVELS[0].vortexSpin);
+  assert.ok(Math.hypot(target.x - tilt.x, target.z - tilt.z) < 0.002);
 });
 
-test('geometria pâlniei coboară spre centru și are pantă pozitivă mai abruptă la nucleu', () => {
-  assert.ok(funnelY(1.0) < funnelY(4.0));
-  assert.ok(funnelY(4.0) < funnelY(R_MAX));
-  assert.ok(Math.abs(funnelY(R_MAX)) < 1e-6);
-  assert.ok(funnelSlope(1.0) > funnelSlope(5.0));
-  assert.ok(funnelSlope(5.0) > 0);
+test('bila alunecă spre partea coborâtă în cadrul înclinat', () => {
+  const s = createState();
+  s.ball.x = 0;
+  s.ball.z = 3.2;
+  s.ball.vx = 0;
+  s.ball.vz = 0;
+  s.ball.r = 3.2;
+  s.tilt.x = 0.28;
+  s.tilt.z = 0;
+  s.target.x = 0.28;
+  s.target.z = 0;
+  const x0 = s.ball.x;
+  for (let i = 0; i < 120; i++) stepWorld(s, 1 / 60);
+  assert.ok(s.ball.x > x0 + 0.15, 'bila trebuie să meargă spre +X când +X este coborât, x=' + s.ball.x);
 });
 
-test('gravitația trage o bilă fără viteză spre centrul pâlniei', () => {
-  const lvl = { ...LEVELS[0], vortexSpin: 0, balls: [{ r: 5.0, angle: 0, tangentSpeed: 0 }], bumpers: [], rings: [], zones: [] };
-  const st = createLevelState(lvl);
-  const startR = st.balls[0].r;
-  for (let i = 0; i < 60; i++) stepPhysics(st, 0.016, { focusActive: false });
-  assert.ok(st.balls[0].r < startR - 0.5, `expected r to decrease: ${st.balls[0].r} vs ${startR}`);
-});
-
-test('controlul mental atrage bila spre punctul de concentrare', () => {
-  const lvl = { ...LEVELS[0], gravity: 0, vortexSpin: 0, balls: [{ r: 4.0, angle: 0, tangentSpeed: 0 }], bumpers: [], rings: [], zones: [] };
-  const st = createLevelState(lvl);
-  for (let i = 0; i < 30; i++) {
-    stepPhysics(st, 0.016, { focusActive: true, focusX: 0, focusZ: 4.0, sensitivity: 1.0 });
+test('pe pâlnie dreaptă bila ajunge în centru și apoi continuă', () => {
+  const s = createState();
+  let arrived = false;
+  let spawned = false;
+  for (let i = 0; i < 60 * 80; i++) {
+    const ev = stepWorld(s, 1 / 60);
+    if (ev.some((e) => e.type === 'arrive')) arrived = true;
+    if (ev.some((e) => e.type === 'spawn')) { spawned = true; break; }
   }
-  assert.ok(st.balls[0].z > 0.5, `expected ball z > 0.5, got ${st.balls[0].z}`);
+  assert.ok(arrived, 'bila trebuie să ajungă în centru');
+  assert.ok(spawned, 'după scufundare apare o bilă nouă');
+  assert.equal(s.ball.phase, 'rolling');
 });
 
-test('coliziunea cu marginea exterioară păstrează bila în interiorul pâlniei', () => {
-  const lvl = { ...LEVELS[0], gravity: 0, vortexSpin: 0, balls: [{ r: R_MAX - 0.4, angle: 0, tangentSpeed: 0 }], bumpers: [], rings: [], zones: [] };
-  const st = createLevelState(lvl);
-  st.balls[0].vx = 10;
-  const ev = stepPhysics(st, 0.05, { focusActive: false });
-  assert.ok(st.balls[0].r <= R_MAX - st.balls[0].radius + 1e-4);
-  assert.ok(ev.some((e) => e.type === 'rim'));
-});
-
-test('coliziunea cu un cristal (bumper) ricoșează bila și emite eveniment bumper', () => {
-  const lvl = {
-    ...LEVELS[0],
-    gravity: 0,
-    vortexSpin: 0,
-    balls: [{ r: 3.0, angle: 0, tangentSpeed: 0 }],
-    bumpers: [{ r: 4.0, angle: 0, radius: 0.5, orbitSpeed: 0 }],
-    rings: [],
-    zones: [],
-  };
-  const st = createLevelState(lvl);
-  st.balls[0].vx = 6;
-  let hit = false;
-  for (let i = 0; i < 20; i++) {
-    const ev = stepPhysics(st, 0.016, { focusActive: false });
-    if (ev.some((e) => e.type === 'bumper')) hit = true;
-  }
-  assert.ok(hit, 'expected bumper collision event');
-  assert.ok(st.balls[0].vx < 0, 'expected ball to bounce back');
-});
-
-test('inelul de rezonanță acordă puncte și crește combo-ul, iar centrul capturează bila și câștigă nivelul', () => {
-  const lvl = {
-    ...LEVELS[0],
-    vortexSpin: 0,
-    holeRadius: 1.2,
-    balls: [{ r: 2.5, angle: 0, tangentSpeed: 0 }],
-    bumpers: [],
-    rings: [{ r: 2.2, angle: 0, radius: 0.7 }],
-    zones: [],
-  };
-  const st = createLevelState(lvl);
-  let ringPicked = false;
-  let won = false;
-  for (let i = 0; i < 200; i++) {
-    const ev = stepPhysics(st, 0.016, { focusActive: true, focusX: 0, focusZ: 0, sensitivity: 1.2 });
-    if (ev.some((e) => e.type === 'ring')) ringPicked = true;
-    if (ev.some((e) => e.type === 'levelWon')) { won = true; break; }
-  }
-  assert.ok(ringPicked, 'expected ring pickup');
-  assert.ok(won, 'expected levelWon event');
-  assert.equal(st.status, 'won');
-  assert.ok(st.score > 650);
-});
-
-test('expirarea timpului duce la status lost', () => {
-  const lvl = { ...LEVELS[0], timeLimit: 0.2, gravity: 0, vortexSpin: 0, balls: [{ r: 5.0, angle: 0, tangentSpeed: 0 }], bumpers: [], rings: [], zones: [] };
-  const st = createLevelState(lvl);
-  let lost = false;
-  for (let i = 0; i < 30; i++) {
-    const ev = stepPhysics(st, 0.02, { focusActive: false });
-    if (ev.some((e) => e.type === 'levelLost')) lost = true;
-  }
-  assert.ok(lost);
-  assert.equal(st.status, 'lost');
-});
-
-test('persistența localStorage folosește exclusiv chei cu prefix tifFunnel', () => {
-  const store = makeMemStorage();
-  const p1 = saveLevelResult(1, 1450, 12, store);
-  assert.equal(p1.bestScore, 1450);
-  assert.equal(p1.unlockedLevel, 2);
-  saveSettings({ muted: true, sensitivity: 1.25 }, store);
-  for (const k of store.keys()) {
-    assert.ok(k.startsWith('tifFunnel_'), `key ${k} missing tifFunnel_ prefix`);
-  }
-  assert.equal(loadProgress(store).bestScore, 1450);
-  assert.equal(loadSettings(store).muted, true);
-  assert.equal(resetProgress(store).unlockedLevel, 1);
+test('localStorage păstrează doar setări și etapă, cu prefix tifFunnel', () => {
+  const store = mem();
+  saveSettings({ volume: 0.4, sensitivity: 1.2, muted: true }, store);
+  saveStage(2, store);
+  assert.equal(loadSettings(store).volume, 0.4);
+  assert.equal(loadStage(store), 2);
+  for (const k of store.keys()) assert.ok(k.startsWith('tifFunnel'));
+  assert.ok(STAGES.length >= 3);
+  assert.equal(STAGES[0].name, 'Respirație');
 });

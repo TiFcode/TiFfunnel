@@ -2,7 +2,7 @@
   "name": "tiffunnel",
   "version": "1.0.0",
   "private": true,
-  "description": "TiFfunnel — joc 3D psihedelic cu pâlnie magenta/violet și control mental al bilei",
+  "description": "TiFfunnel — pâlnie 3D liniștită, înclinată blând, în care bila alunecă spre lumină",
   "scripts": {
     "build": "node build.cjs",
     "test": "node --test tests/logic.test.mjs"
