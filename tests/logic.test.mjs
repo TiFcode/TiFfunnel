@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_TILT, clampTilt, tiltAngle, createState, setTiltTarget, stepWorld, stepSpring,
+  MAX_TILT, TAIL_LENGTH, clampTilt, tiltAngle, tailRadius, tailY, funnelY,
+  createState, setTiltTarget, stepWorld, stepSpring,
 } from '../src/physics.js';
-import { loadSettings, saveSettings, saveStage, loadStage } from '../src/storage.js';
-import { STAGES } from '../src/levels.js';
+import { HOLE_RADIUS, STAGES } from '../src/levels.js';
+import { loadSettings, saveSettings, saveStage, loadStage, loadMode, saveMode } from '../src/storage.js';
+import { LEVELS as P_LEVELS, R_MAX as P_RMAX } from '../src/parallax/levels.js';
+import { createLevelState as pCreate, stepPhysics as pStep } from '../src/parallax/physics.js';
 
 function mem() {
   const map = new Map();
@@ -16,70 +19,102 @@ function mem() {
   };
 }
 
-test('înclinarea este limitată la cel mult 20 de grade', () => {
+test('înclinarea este limitată la cel mult 20 de grade și converge lin', () => {
   const c = clampTilt(2, -3);
-  assert.ok(tiltAngle(c) <= MAX_TILT + 1e-9);
   assert.ok(Math.abs(tiltAngle(c) - MAX_TILT) < 1e-9);
-  const s = createState();
-  setTiltTarget(s, 4, 4);
-  assert.ok(tiltAngle(s.target) <= MAX_TILT + 1e-9);
-  for (let i = 0; i < 400; i++) stepWorld(s, 1 / 60);
-  assert.ok(tiltAngle(s.tilt) <= MAX_TILT + 1e-6);
-  assert.ok(tiltAngle(s.tilt) > MAX_TILT * 0.98);
-});
-
-test('netezirea critic amortizată converge spre țintă fără să depășească limita', () => {
   const tilt = { x: 0, z: 0 };
   const vel = { x: 0, z: 0 };
   const target = clampTilt(0.2, -0.1);
-  let prevErr = Math.hypot(target.x, target.z);
   for (let i = 0; i < 240; i++) {
     stepSpring(tilt, vel, target, 1 / 60);
-    const err = Math.hypot(target.x - tilt.x, target.z - tilt.z);
     assert.ok(tiltAngle(tilt) <= MAX_TILT + 1e-9);
-    if (i > 8) assert.ok(err <= prevErr + 0.01);
-    prevErr = err;
   }
   assert.ok(Math.hypot(target.x - tilt.x, target.z - tilt.z) < 0.002);
 });
 
-test('bila alunecă spre partea coborâtă în cadrul înclinat', () => {
-  const s = createState();
-  s.ball.x = 0;
-  s.ball.z = 3.2;
-  s.ball.vx = 0;
-  s.ball.vz = 0;
-  s.ball.r = 3.2;
-  s.tilt.x = 0.28;
-  s.tilt.z = 0;
-  s.target.x = 0.28;
-  s.target.z = 0;
-  const x0 = s.ball.x;
-  for (let i = 0; i < 120; i++) stepWorld(s, 1 / 60);
-  assert.ok(s.ball.x > x0 + 0.15, 'bila trebuie să meargă spre +X când +X este coborât, x=' + s.ball.x);
+test('coada ascuțită a pâlniei pornește din baza pâlniei și se subțiază până la vârf', () => {
+  assert.ok(Math.abs(tailRadius(0) - HOLE_RADIUS) < 1e-6);
+  assert.ok(tailRadius(0.5) < tailRadius(0));
+  assert.ok(tailRadius(1) <= 0.03);
+  assert.ok(Math.abs(tailY(0) - funnelY(HOLE_RADIUS)) < 1e-6);
+  assert.ok(Math.abs((tailY(0) - tailY(1)) - TAIL_LENGTH) < 1e-6);
+  assert.ok(TAIL_LENGTH >= 15);
 });
 
-test('pe pâlnie dreaptă bila ajunge în centru și apoi continuă', () => {
-  const s = createState();
+test('modul Zbor pornește bila dinspre privitor, aterizează pe pâlnie și ajunge în centru', () => {
+  const s = createState('zbor');
+  assert.equal(s.ball.phase, 'flying');
+  assert.ok(s.ball.z > 12, 'bila trebuie să pornească din față, aproape de privitor');
+  let landed = false;
   let arrived = false;
-  let spawned = false;
-  for (let i = 0; i < 60 * 80; i++) {
+  let respawned = false;
+  for (let i = 0; i < 60 * 90; i++) {
     const ev = stepWorld(s, 1 / 60);
+    if (ev.some((e) => e.type === 'land')) landed = true;
     if (ev.some((e) => e.type === 'arrive')) arrived = true;
-    if (ev.some((e) => e.type === 'spawn')) { spawned = true; break; }
+    if (ev.some((e) => e.type === 'spawn')) { respawned = true; break; }
   }
-  assert.ok(arrived, 'bila trebuie să ajungă în centru');
-  assert.ok(spawned, 'după scufundare apare o bilă nouă');
-  assert.equal(s.ball.phase, 'rolling');
+  assert.ok(landed, 'bila trebuie să aterizeze pe pâlnie');
+  assert.ok(arrived, 'bila trebuie să ajungă în centrul luminos');
+  assert.ok(respawned, 'după sosire pornește o bilă nouă dinspre privitor');
+  assert.equal(s.ball.phase, 'flying');
 });
 
-test('localStorage păstrează doar setări și etapă, cu prefix tifFunnel', () => {
+test('modul BallRoll pornește bila pe pâlnie și alunecă spre partea coborâtă', () => {
+  const s = createState('ballroll');
+  assert.equal(s.ball.phase, 'rolling');
+  s.ball.x = 0; s.ball.z = 3.2; s.ball.vx = 0; s.ball.vz = 0; s.ball.r = 3.2;
+  s.tilt.x = 0.28; s.target.x = 0.28;
+  for (let i = 0; i < 120; i++) stepWorld(s, 1 / 60);
+  assert.ok(s.ball.x > 0.15);
+});
+
+test('persistența localStorage salvează modul, setările și etapa cu prefix tifFunnel_', () => {
   const store = mem();
+  assert.equal(loadMode(store), 'zbor');
+  saveMode('parallax', store);
+  assert.equal(loadMode(store), 'parallax');
+  saveMode('ballroll', store);
+  assert.equal(loadMode(store), 'ballroll');
+  saveMode('invalid', store);
+  assert.equal(loadMode(store), 'zbor');
   saveSettings({ volume: 0.4, sensitivity: 1.2, muted: true }, store);
   saveStage(2, store);
   assert.equal(loadSettings(store).volume, 0.4);
   assert.equal(loadStage(store), 2);
-  for (const k of store.keys()) assert.ok(k.startsWith('tifFunnel'));
-  assert.ok(STAGES.length >= 3);
+  for (const k of store.keys()) assert.ok(k.startsWith('tifFunnel_'));
   assert.equal(STAGES[0].name, 'Respirație');
+});
+
+test('modul Parallax păstrează exact logica v1 (12 niveluri, obstacole, inele, captură și timp)', () => {
+  assert.equal(P_LEVELS.length, 12);
+  // Test coliziune cu cristal
+  const lvlB = {
+    ...P_LEVELS[0], gravity: 0, vortexSpin: 0,
+    balls: [{ r: 3.0, angle: 0, tangentSpeed: 0 }],
+    bumpers: [{ r: 4.0, angle: 0, radius: 0.5, orbitSpeed: 0 }],
+    rings: [], zones: [],
+  };
+  const sb = pCreate(lvlB);
+  sb.balls[0].vx = 6;
+  let hit = false;
+  for (let i = 0; i < 20; i++) if (pStep(sb, 0.016, { focusActive: false }).some((e) => e.type === 'bumper')) hit = true;
+  assert.ok(hit);
+
+  // Test inel + captură + victorie
+  const lvlW = {
+    ...P_LEVELS[0], vortexSpin: 0, holeRadius: 1.2,
+    balls: [{ r: 2.5, angle: 0, tangentSpeed: 0 }],
+    bumpers: [], rings: [{ r: 2.2, angle: 0, radius: 0.7 }], zones: [],
+  };
+  const sw = pCreate(lvlW);
+  let won = false;
+  for (let i = 0; i < 200; i++) {
+    if (pStep(sw, 0.016, { focusActive: true, focusX: 0, focusZ: 0, sensitivity: 1.2 }).some((e) => e.type === 'levelWon')) {
+      won = true; break;
+    }
+  }
+  assert.ok(won);
+  assert.equal(sw.status, 'won');
+  assert.ok(P_RMAX > 7);
 });

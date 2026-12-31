@@ -1,7 +1,7 @@
-// Scena 3D: pâlnia psihedelică se balansează ca un bol, lent și fluid
+// Scena 3D calmă (Zbor și BallRoll): pâlnia psihedelică + coadă ascuțită prelungită în jos
 import * as THREE from 'three';
 import { R_MAX, HOLE_RADIUS, STAGES } from './levels.js';
-import { funnelY, BALL_RADIUS } from './physics.js';
+import { funnelY, tailRadius, tailY, TAIL_LENGTH, BALL_RADIUS } from './physics.js';
 
 const FUNNEL_VERT = /* glsl */ `
   varying vec3 vLocalPos;
@@ -62,6 +62,45 @@ const FUNNEL_FRAG = /* glsl */ `
   }
 `;
 
+const TAIL_VERT = /* glsl */ `
+  varying vec3 vLocalPos;
+  varying float vT;
+  attribute float aT;
+  void main() {
+    vLocalPos = position;
+    vT = aT;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const TAIL_FRAG = /* glsl */ `
+  precision highp float;
+  uniform float uTime;
+  uniform float uBloom;
+  uniform vec3 uDeep;
+  uniform vec3 uViolet;
+  uniform vec3 uMagenta;
+  uniform vec3 uPink;
+  uniform vec3 uCore;
+  varying vec3 vLocalPos;
+  varying float vT;
+
+  void main() {
+    float ang = atan(vLocalPos.z, vLocalPos.x);
+    float swirl = 0.5 + 0.5 * sin(ang * 5.0 + vT * 18.0 + uTime * 1.15);
+    float pulse = 0.5 + 0.5 * sin(vT * 24.0 - uTime * 2.0);
+    vec3 col = mix(uViolet, uMagenta, swirl);
+    col = mix(col, uPink, pulse * 0.45);
+    // Strălucire continuă din gâtul pâlniei și spre vârful ascuțit
+    float topGlow = exp(-vT * 5.0);
+    float tipGlow = smoothstep(0.65, 1.0, vT);
+    col = mix(col, uCore, topGlow * (0.55 + uBloom * 0.35));
+    col += uPink * tipGlow * 0.55;
+    col += uCore * uBloom * exp(-vT * 2.2) * 0.45;
+    gl_FragColor = vec4(col, 0.96);
+  }
+`;
+
 function createGlowTexture(innerColor, outerColor) {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -90,23 +129,24 @@ export class FunnelScene {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x090214);
-    this.scene.fog = new THREE.FogExp2(0x0c021c, 0.022);
+    this.scene.fog = new THREE.FogExp2(0x0c021c, 0.017);
 
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 140);
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.1, 160);
     this.funnel = new THREE.Group();
+    this.funnel.position.y = 2.1; // Ridicăm ușor pâlnia ca să se vadă clar coada ascuțită prelungită în jos
     this.scene.add(this.funnel);
 
     this.setQuality(quality);
     this.scene.add(new THREE.AmbientLight(0xe2c4ff, 0.85));
-    const key = new THREE.PointLight(0xff6ad0, 2.2, 42);
-    key.position.set(6, 11, 7);
+    const key = new THREE.PointLight(0xff6ad0, 2.2, 48);
+    key.position.set(6, 12, 8);
     this.scene.add(key);
-    const fill = new THREE.PointLight(0x9b7bff, 1.4, 36);
-    fill.position.set(-7, 8, -4);
+    const fill = new THREE.PointLight(0x9b7bff, 1.5, 42);
+    fill.position.set(-7, 6, -4);
     this.scene.add(fill);
 
-    this.glowCyan = createGlowTexture('rgba(255,255,255,1)', 'rgba(150,230,255,0.5)');
-    this.glowMagenta = createGlowTexture('rgba(255,236,255,0.95)', 'rgba(255,70,200,0.42)');
+    this.glowCyan = createGlowTexture('rgba(255,255,255,1)', 'rgba(150,230,255,0.52)');
+    this.glowMagenta = createGlowTexture('rgba(255,236,255,0.95)', 'rgba(255,70,200,0.44)');
 
     const s0 = STAGES[0];
     this.uniforms = {
@@ -124,12 +164,14 @@ export class FunnelScene {
     this.palette = {
       deep: rgb(s0.deep), violet: rgb(s0.violet), magenta: rgb(s0.magenta), pink: rgb(s0.pink), core: rgb(s0.core),
     };
-    this.targetPalette = this.palette;
+    this.paletteTarget = this.palette;
     this.bg = new THREE.Color(s0.bg);
     this.bgTarget = new THREE.Color(s0.bg);
 
     this.bloom = 0;
+    this._tmpVec = new THREE.Vector3();
     this._buildFunnel();
+    this._buildTail();
     this._buildBall();
     this._buildStarfield();
     this.resize();
@@ -148,9 +190,9 @@ export class FunnelScene {
     const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    const portraitBoost = w < h ? Math.min(3.4, Math.max(1.2, (h / w) * 1.45)) : 1.0;
-    this.camera.position.set(0, 6.4 * portraitBoost, 14.6 * portraitBoost);
-    this.camera.lookAt(0, -1.4, 0);
+    const portraitBoost = w < h ? Math.min(2.65, Math.max(1.2, (h / w) * 1.15)) : 1.0;
+    this.camera.position.set(0, 6.4 * portraitBoost, 16.4 * portraitBoost);
+    this.camera.lookAt(0, -2.5, 0);
     this.camera.updateProjectionMatrix();
   }
 
@@ -235,32 +277,89 @@ export class FunnelScene {
     }
   }
 
+  _buildTail() {
+    // Coadă ascuțită care prelungește pâlnia în jos până la baza ecranului
+    const lengthSegs = 40;
+    const angularSegs = 64;
+    const positions = [];
+    const tAttr = [];
+    const indices = [];
+
+    for (let iy = 0; iy <= lengthSegs; iy++) {
+      const t = iy / lengthSegs;
+      const r = tailRadius(t);
+      const y = tailY(t);
+      for (let ia = 0; ia <= angularSegs; ia++) {
+        const ang = (ia / angularSegs) * Math.PI * 2;
+        positions.push(Math.cos(ang) * r, y, Math.sin(ang) * r);
+        tAttr.push(t);
+      }
+    }
+
+    const row = angularSegs + 1;
+    for (let iy = 0; iy < lengthSegs; iy++) {
+      for (let ia = 0; ia < angularSegs; ia++) {
+        const a = iy * row + ia;
+        const b = (iy + 1) * row + ia;
+        const c = (iy + 1) * row + ia + 1;
+        const d = iy * row + ia + 1;
+        indices.push(a, b, d, b, c, d);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('aT', new THREE.Float32BufferAttribute(tAttr, 1));
+    geo.setIndex(indices);
+
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: TAIL_VERT,
+      fragmentShader: TAIL_FRAG,
+      uniforms: this.uniforms,
+      side: THREE.DoubleSide,
+      transparent: true,
+    });
+    this.tailMesh = new THREE.Mesh(geo, mat);
+    this.funnel.add(this.tailMesh);
+
+    // Fină aură luminoasă de-a lungul cozii
+    const spineGeo = new THREE.BufferGeometry();
+    const spinePos = new Float32Array([0, tailY(0), 0, 0, tailY(1), 0]);
+    spineGeo.setAttribute('position', new THREE.BufferAttribute(spinePos, 3));
+    const spine = new THREE.Line(
+      spineGeo,
+      new THREE.LineBasicMaterial({ color: 0xffb3f6, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending })
+    );
+    this.funnel.add(spine);
+  }
+
   _buildBall() {
+    // Bila și urma stau în scena globală ca tranziția zbor -> rostogolire să fie perfect continuă
     this.ballGroup = new THREE.Group();
     const sphere = new THREE.Mesh(
       new THREE.SphereGeometry(BALL_RADIUS, 32, 32),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xbff7ff, emissiveIntensity: 0.7, roughness: 0.18, metalness: 0.2 })
+      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xbff7ff, emissiveIntensity: 0.78, roughness: 0.16, metalness: 0.2 })
     );
     this.ballGroup.add(sphere);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({
       map: this.glowCyan,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }));
-    halo.scale.set(1.45, 1.45, 1);
+    halo.scale.set(1.5, 1.5, 1);
     this.ballGroup.add(halo);
-    this.funnel.add(this.ballGroup);
+    this.scene.add(this.ballGroup);
 
-    const trailLen = 42;
+    const trailLen = 46;
     const trailPos = new Float32Array(trailLen * 3);
     const trailGeo = new THREE.BufferGeometry();
     trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
     this.trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({
-      color: 0xd8fbff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending,
+      color: 0xd8fbff, transparent: true, opacity: 0.52, blending: THREE.AdditiveBlending,
     }));
-    this.funnel.add(this.trail);
+    this.scene.add(this.trail);
     this.trailPos = trailPos;
     this.trailLen = trailLen;
     this.trailReady = false;
@@ -273,9 +372,9 @@ export class FunnelScene {
     const palette = [new THREE.Color(0xff62d0), new THREE.Color(0xb07cff), new THREE.Color(0x8fe7ff), new THREE.Color(0xffb0ea)];
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const rad = 9 + Math.random() * 20;
+      const rad = 10 + Math.random() * 22;
       pos[i * 3] = Math.cos(ang) * rad;
-      pos[i * 3 + 1] = (Math.random() - 0.5) * 16 - 1;
+      pos[i * 3 + 1] = (Math.random() - 0.5) * 24 - 3;
       pos[i * 3 + 2] = Math.sin(ang) * rad;
       const c = palette[i % palette.length];
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
@@ -284,7 +383,7 @@ export class FunnelScene {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     this.starfield = new THREE.Points(geo, new THREE.PointsMaterial({
-      size: 0.2, vertexColors: true, map: this.glowMagenta, transparent: true, opacity: 0.7,
+      size: 0.22, vertexColors: true, map: this.glowMagenta, transparent: true, opacity: 0.72,
       blending: THREE.AdditiveBlending, depthWrite: false,
     }));
     this.scene.add(this.starfield);
@@ -308,38 +407,59 @@ export class FunnelScene {
     this.bg.lerp(this.bgTarget, k);
     this.scene.background.copy(this.bg);
 
-    // Înclinare: tilt.x > 0 coboară +X; tilt.z > 0 coboară +Z
     this.funnel.rotation.order = 'XYZ';
     this.funnel.rotation.x = state.tilt.z;
     this.funnel.rotation.z = -state.tilt.x;
     this.funnel.rotation.y = 0;
+    this.funnel.updateMatrixWorld(true);
 
     const b = state.ball;
-    this.ballGroup.position.set(b.x, b.y, b.z);
+    if (b.phase === 'flying') {
+      // Transformăm punctul de aterizare în coordonate globale pentru un zbor fluid exact spre suprafața înclinată
+      const t = Math.min(1, b.flightT / 2.35);
+      const u = t * t * (3 - 2 * t);
+      const landR = Math.hypot(b.flightLand.x, b.flightLand.z);
+      this._tmpVec.set(b.flightLand.x, funnelY(landR) + BALL_RADIUS, b.flightLand.z);
+      this._tmpVec.applyMatrix4(this.funnel.matrixWorld);
+      const arc = Math.sin(t * Math.PI) * 1.9;
+      const wx = b.flightStart.x + (this._tmpVec.x - b.flightStart.x) * u;
+      const wy = b.flightStart.y + (this._tmpVec.y - b.flightStart.y) * u + arc;
+      const wz = b.flightStart.z + (this._tmpVec.z - b.flightStart.z) * u;
+      this.ballGroup.position.set(wx, wy, wz);
+      this.uniforms.uBallActive.value = 0;
+    } else {
+      this._tmpVec.set(b.x, b.y, b.z).applyMatrix4(this.funnel.matrixWorld);
+      this.ballGroup.position.copy(this._tmpVec);
+      this.uniforms.uBallPos.value.set(b.x, b.z);
+      this.uniforms.uBallActive.value = 1;
+    }
+
     let scale = 1;
     if (b.phase === 'sinking') {
       const t = Math.min(1, b.sinkT / 2.4);
-      scale = Math.max(0.05, 1 - t * 0.85);
+      scale = Math.max(0.04, 1 - t * 0.88);
       this.bloom += (1 - this.bloom) * (1 - Math.exp(-dt * 1.6));
     } else {
       this.bloom += (0 - this.bloom) * (1 - Math.exp(-dt * 0.8));
-      if (b.spawnT < 1.2) scale = Math.min(1, 0.15 + b.spawnT / 1.2);
+      if (b.phase === 'flying' && b.flightT < 0.35) {
+        scale = Math.min(1, 0.35 + (b.flightT / 0.35) * 0.65);
+      } else if (b.phase === 'rolling' && b.spawnT < 0.9 && state.mode === 'ballroll') {
+        scale = Math.min(1, 0.15 + b.spawnT / 0.9);
+      }
     }
     this.ballGroup.scale.setScalar(scale);
     this.uniforms.uBloom.value = this.bloom;
-    this.bloomSprite.material.opacity = 0.42 + this.bloom * 0.5;
+    this.bloomSprite.material.opacity = 0.44 + this.bloom * 0.5;
     const bs = 2.3 + this.bloom * 3.4 + Math.sin(time * 0.8) * 0.08;
     this.bloomSprite.scale.set(bs, bs, 1);
-
     this.uniforms.uTime.value = time;
-    this.uniforms.uBallPos.value.set(b.x, b.z);
-    this.uniforms.uBallActive.value = scale > 0.08 ? 1 : 0;
 
+    const p = this.ballGroup.position;
     const arr = this.trailPos;
-    const jump = Math.hypot(b.x - arr[0], b.z - arr[2]);
-    if (!this.trailReady || jump > 2.4) {
+    const jump = Math.hypot(p.x - arr[0], p.y - arr[1], p.z - arr[2]);
+    if (!this.trailReady || jump > 2.8) {
       for (let i = 0; i < this.trailLen; i++) {
-        arr[i * 3] = b.x; arr[i * 3 + 1] = b.y; arr[i * 3 + 2] = b.z;
+        arr[i * 3] = p.x; arr[i * 3 + 1] = p.y; arr[i * 3 + 2] = p.z;
       }
       this.trailReady = true;
     }
@@ -348,9 +468,9 @@ export class FunnelScene {
       arr[i * 3 + 1] = arr[(i - 1) * 3 + 1];
       arr[i * 3 + 2] = arr[(i - 1) * 3 + 2];
     }
-    arr[0] = b.x; arr[1] = b.y + 0.02; arr[2] = b.z;
+    arr[0] = p.x; arr[1] = p.y; arr[2] = p.z;
     this.trail.geometry.attributes.position.needsUpdate = true;
-    this.trail.material.opacity = 0.18 + scale * 0.28;
+    this.trail.material.opacity = 0.2 + scale * 0.34;
 
     this.starfield.rotation.y = time * 0.018;
     this.haloRings.forEach((h, i) => {
@@ -358,5 +478,9 @@ export class FunnelScene {
     });
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose() {
+    this.renderer.dispose();
   }
 }

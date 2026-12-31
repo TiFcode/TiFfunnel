@@ -1,8 +1,11 @@
-// localStorage: doar setări și etapa curentă, prefix tifFunnel
+// localStorage: setări, etapă și mod de joc, cu prefix tifFunnel_
 const KEYS = {
   settings: 'tifFunnel_settings',
   stage: 'tifFunnel_stage',
+  mode: 'tifFunnel_mode',
 };
+
+export const VALID_MODES = ['zbor', 'ballroll', 'parallax'];
 
 export const DEFAULT_SETTINGS = {
   muted: false,
@@ -14,6 +17,26 @@ export const DEFAULT_SETTINGS = {
 function getStore(customStorage) {
   if (customStorage) return customStorage;
   try { return globalThis.localStorage; } catch { return null; }
+}
+
+export function loadMode(customStorage) {
+  const store = getStore(customStorage);
+  if (!store) return 'zbor';
+  try {
+    const val = store.getItem(KEYS.mode);
+    return VALID_MODES.includes(val) ? val : 'zbor';
+  } catch {
+    return 'zbor';
+  }
+}
+
+export function saveMode(mode, customStorage) {
+  const valid = VALID_MODES.includes(mode) ? mode : 'zbor';
+  const store = getStore(customStorage);
+  if (store) {
+    try { store.setItem(KEYS.mode, valid); } catch {}
+  }
+  return valid;
 }
 
 export function loadSettings(customStorage) {

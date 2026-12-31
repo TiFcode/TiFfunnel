@@ -1,4 +1,4 @@
-// Sunet doar armonic: pad-uri calde, respirație lentă, clopot blând
+// Sunet doar armonic pentru modurile calme (Zbor și BallRoll): pad-uri calde, respirație lentă, clopot blând
 export class HarmonyAudio {
   constructor(settings = {}) {
     this.ctx = null;
@@ -106,6 +106,22 @@ export class HarmonyAudio {
     this.rollOsc.frequency.setTargetAtTime(freq, t, 0.3);
   }
 
+  playLand() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.035, t + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 1.15);
+  }
+
   playArrival() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
@@ -124,5 +140,12 @@ export class HarmonyAudio {
       osc.start(start);
       osc.stop(start + 2.5);
     });
+  }
+
+  destroy() {
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
   }
 }

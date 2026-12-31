@@ -4,156 +4,454 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#12041f">
-<title>TiFfunnel — Pâlnia liniștită</title>
+<title>TiFfunnel — Pâlnia Psihedelică</title>
 <style>
   :root {
-    --glass: rgba(22, 6, 42, 0.62);
-    --border: rgba(255, 150, 226, 0.28);
+    --bg: #090214;
+    --glass: rgba(22, 6, 42, 0.70);
+    --glass-strong: rgba(20, 5, 40, 0.90);
+    --border: rgba(255, 130, 224, 0.34);
+    --magenta: #ff2eb9;
+    --violet: #9b3dff;
+    --cyan: #6efbff;
+    --gold: #ffe066;
     --text: #f8f0ff;
     --muted: #d3c2ea;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
-    background: #090214; color: var(--text);
+    background: var(--bg); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
     user-select: none;
   }
-  #canvas { position: fixed; inset: 0; width: 100%; height: 100dvh; display: block; touch-action: manipulation; }
+  #stage-host, #canvas {
+    position: fixed; inset: 0; width: 100%; height: 100dvh; display: block;
+  }
+  #canvas.calm-canvas { touch-action: manipulation; }
+  #canvas.parallax-canvas { touch-action: none; }
 
-  #topbar {
-    position: fixed;
-    top: max(12px, env(safe-area-inset-top));
-    left: max(14px, env(safe-area-inset-left));
-    right: max(14px, env(safe-area-inset-right));
-    display: flex; justify-content: space-between; align-items: flex-start;
-    z-index: 8; pointer-events: none;
-    opacity: 0; transition: opacity 0.8s ease;
-  }
-  body.playing #topbar { opacity: 1; }
-  #stage-name {
-    font-size: 15px; letter-spacing: 0.18em; text-transform: uppercase;
-    color: rgba(255, 230, 250, 0.86); font-weight: 600;
-  }
-  #stage-line { margin-top: 4px; font-size: 13px; color: rgba(230, 214, 246, 0.72); max-width: 46vw; }
-  .tools { display: flex; gap: 8px; pointer-events: auto; }
   button {
     font: inherit; color: #fff; background: var(--glass);
     border: 1px solid var(--border); border-radius: 999px;
     padding: 10px 16px; font-weight: 600; cursor: pointer;
+    transition: transform 0.14s ease, background 0.18s ease, opacity 0.35s ease, box-shadow 0.18s ease;
   }
+  button:hover:not(:disabled) {
+    background: rgba(155, 61, 255, 0.42);
+    box-shadow: 0 0 18px rgba(255, 46, 185, 0.32);
+  }
+  button:active:not(:disabled) { transform: scale(0.96); }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
   button.primary {
-    background: linear-gradient(135deg, rgba(255, 92, 196, 0.92), rgba(150, 78, 230, 0.92));
-    border-color: rgba(255, 200, 240, 0.45);
+    background: linear-gradient(135deg, #ff3ec2 0%, #8f2dff 100%);
+    border-color: rgba(255, 196, 240, 0.55);
+    box-shadow: 0 6px 22px rgba(255, 46, 185, 0.35);
   }
-  .tools button { padding: 8px 12px; font-size: 13px; font-weight: 600; }
+
+  dialog {
+    background: var(--glass-strong); color: var(--text);
+    border: 1px solid rgba(255, 110, 220, 0.44); border-radius: 22px;
+    padding: 22px; width: min(450px, 92vw); max-height: 86dvh; overflow-y: auto;
+    touch-action: pan-y;
+    box-shadow: 0 20px 65px rgba(0, 0, 0, 0.72), 0 0 36px rgba(155, 61, 255, 0.25);
+  }
+  dialog::backdrop { background: rgba(6, 1, 14, 0.62); backdrop-filter: blur(6px); }
+  dialog h2 { margin: 0 0 10px; font-size: 21px; font-weight: 650; }
+  dialog p, dialog li { color: var(--muted); line-height: 1.55; font-size: 14px; }
+  dialog ul { padding-left: 18px; margin: 8px 0 14px; }
+  .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+
+  .setting-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .setting-row label { font-size: 14px; font-weight: 600; color: #fff; }
+  .setting-row small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; margin-top: 2px; }
+  .setting-row select {
+    background: rgba(34, 10, 65, 0.9); color: #fff;
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+  }
+  input[type="range"] { accent-color: #ff7ad4; width: 135px; }
+
+  /* Selector moduri de joc */
+  .mode-picker {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 12px;
+  }
+  .mode-opt { position: relative; cursor: pointer; }
+  .mode-opt input { position: absolute; opacity: 0; pointer-events: none; }
+  .mode-opt span {
+    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 3px;
+    padding: 10px 6px; border-radius: 14px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 150, 226, 0.25);
+    transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+  }
+  .mode-opt strong { font-size: 13.5px; color: #fff; }
+  .mode-opt small { font-size: 10.5px; color: var(--muted); line-height: 1.25; }
+  .mode-opt input:checked + span {
+    border-color: var(--cyan);
+    background: rgba(155, 61, 255, 0.34);
+    box-shadow: 0 0 16px rgba(110, 251, 255, 0.28);
+  }
+  .mode-label { font-size: 13px; font-weight: 700; color: var(--cyan); margin: 4px 0 4px; text-transform: uppercase; letter-spacing: 0.08em; }
+
+  /* ===== MODURI CALME (Zbor & BallRoll) ===== */
+  #calm-ui[hidden], #parallax-ui[hidden] { display: none; }
+
+  #topbar {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    left: max(16px, env(safe-area-inset-left));
+    z-index: 8; pointer-events: none;
+    opacity: 0; transition: opacity 0.8s ease;
+  }
+  body.playing #topbar { opacity: 0.78; }
+  #stage-name {
+    font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: rgba(255, 232, 250, 0.84); font-weight: 600;
+  }
+  #stage-line { margin-top: 3px; font-size: 12px; color: rgba(230, 214, 246, 0.65); max-width: 55vw; }
+
+  /* Buton discret de setări: invizibil implicit, apare la click/tap pe ecran */
+  #btn-gear {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
+    z-index: 15;
+    width: 46px; height: 46px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px; border-radius: 50%;
+    background: rgba(26, 8, 50, 0.76);
+    border: 1px solid rgba(255, 160, 230, 0.45);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+    opacity: 0; pointer-events: none; transform: scale(0.9);
+    transition: opacity 0.35s ease, transform 0.35s ease;
+  }
+  #btn-gear.visible {
+    opacity: 1; pointer-events: auto; transform: scale(1);
+  }
 
   #hint {
     position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom));
     transform: translate(-50%, 8px);
     max-width: min(90vw, 520px); text-align: center;
-    color: rgba(255, 236, 252, 0.9); font-size: 14px; line-height: 1.45;
+    color: rgba(255, 236, 252, 0.88); font-size: 14px; line-height: 1.45;
     opacity: 0; pointer-events: none; transition: opacity 0.8s ease, transform 0.8s ease;
-    text-shadow: 0 2px 12px rgba(0,0,0,0.55);
+    text-shadow: 0 2px 12px rgba(0,0,0,0.55); z-index: 9;
   }
   #hint.show { opacity: 1; transform: translate(-50%, 0); }
 
   #panel {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
     width: min(380px, 90vw); padding: 28px 24px 22px;
-    background: rgba(18, 5, 36, 0.72);
-    border: 1px solid rgba(255, 150, 226, 0.32);
+    background: rgba(18, 5, 36, 0.74);
+    border: 1px solid rgba(255, 150, 226, 0.34);
     border-radius: 28px; text-align: center;
     backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
     z-index: 12; display: flex; flex-direction: column; gap: 12px;
   }
   #panel[hidden] { display: none; }
-  h1 { margin: 0; font-size: clamp(36px, 8vw, 48px); font-weight: 700; letter-spacing: -1px; }
-  #panel p { margin: 0; color: var(--muted); line-height: 1.55; font-size: 15px; }
+  #panel h1 { margin: 0; font-size: clamp(36px, 8vw, 48px); font-weight: 700; letter-spacing: -1px; }
+  #panel p { margin: 0; color: var(--muted); line-height: 1.55; font-size: 14.5px; }
   .menu-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #set-note { min-height: 18px; color: #f3d7ff; font-size: 12.5px; margin-top: 8px; }
 
-  dialog {
-    background: rgba(18, 5, 36, 0.9); color: var(--text);
-    border: 1px solid rgba(255, 150, 226, 0.34); border-radius: 22px;
-    padding: 22px; width: min(420px, 92vw);
+  /* ===== MODUL PARALLAX (exact v1) ===== */
+  header#p-hud {
+    position: fixed;
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    z-index: 10; pointer-events: none;
   }
-  dialog::backdrop { background: rgba(6, 1, 14, 0.55); }
-  dialog h2 { margin: 0 0 8px; font-weight: 650; }
-  dialog p, dialog li { color: var(--muted); line-height: 1.55; font-size: 15px; }
-  .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
-  .setting-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
-  .setting-row label { font-size: 15px; }
-  .setting-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
-  input[type="range"] { accent-color: #ff7ad4; width: 140px; }
-  #set-note { min-height: 18px; color: #f3d7ff; font-size: 13px; margin-top: 8px; }
+  .hud-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: auto; }
+  .pill {
+    background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 14px; padding: 7px 12px;
+    display: flex; flex-direction: column; min-width: 72px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  }
+  .pill small { font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+  .pill strong { font-size: 16px; font-weight: 800; color: #fff; line-height: 1.15; }
+  .pill strong.hot { color: var(--gold); text-shadow: 0 0 10px rgba(255, 224, 102, 0.7); }
+  .pill strong.warn { color: #ff5c7c; text-shadow: 0 0 10px rgba(255, 92, 124, 0.8); }
+  .icon-btn { padding: 9px 12px; font-size: 16px; line-height: 1; border-radius: 12px; backdrop-filter: blur(10px); }
+
+  #p-toast {
+    position: fixed; top: max(74px, calc(env(safe-area-inset-top) + 64px)); left: 50%;
+    transform: translate(-50%, -10px); background: rgba(34, 8, 66, 0.86);
+    border: 1px solid rgba(110, 251, 255, 0.5); color: #fff; padding: 9px 18px;
+    border-radius: 999px; font-size: 14px; font-weight: 700; text-align: center;
+    max-width: min(92vw, 520px); opacity: 0; pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease; z-index: 15;
+  }
+  #p-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  #p-panel {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(390px, 92vw); max-height: 88dvh; overflow-y: auto; touch-action: pan-y;
+    background: var(--glass-strong); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 92, 214, 0.5); border-radius: 24px;
+    padding: 26px 24px 20px; display: flex; flex-direction: column; gap: 12px;
+    text-align: center; z-index: 20;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.65), 0 0 40px rgba(255, 46, 185, 0.22);
+  }
+  #p-panel[hidden] { display: none; }
+  body:has(#p-panel:not([hidden])) header#p-hud { opacity: 0; pointer-events: none; }
+  #p-panel .badge {
+    align-self: center; font-size: 11px; font-weight: 800; letter-spacing: 1.6px; text-transform: uppercase;
+    padding: 4px 12px; border-radius: 999px; background: rgba(255, 46, 185, 0.2);
+    border: 1px solid rgba(255, 92, 214, 0.45); color: #ff99e6;
+  }
+  #p-panel h1 {
+    margin: 2px 0 0; font-size: clamp(34px, 8vw, 44px); font-weight: 900; font-style: italic;
+    background: linear-gradient(120deg, #ffffff 10%, #ff7be5 50%, #6efbff 95%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; line-height: 1.08;
+  }
+  #p-panel p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+  #p-menu-best {
+    font-size: 12px; font-weight: 700; color: var(--cyan);
+    background: rgba(110, 251, 255, 0.08); border: 1px solid rgba(110, 251, 255, 0.25);
+    border-radius: 10px; padding: 7px 10px;
+  }
+  #p-levels-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 12px 0; }
+  .lvl-card {
+    display: flex; flex-direction: column; align-items: flex-start; text-align: left;
+    padding: 10px; gap: 3px; border-radius: 14px;
+  }
+  .lvl-card.current { border-color: var(--cyan); box-shadow: 0 0 14px rgba(110, 251, 255, 0.35); }
+  .lvl-card .lvl-num { font-size: 12px; font-weight: 900; color: var(--magenta); }
+  .lvl-card strong { font-size: 13px; color: #fff; }
+  .lvl-card small { font-size: 11px; color: var(--muted); }
+  .lvl-card em { font-style: normal; font-size: 11px; color: var(--gold); margin-top: 2px; }
+  .res-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+  .res-grid div {
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 92, 214, 0.25);
+    border-radius: 12px; padding: 10px 6px; text-align: center;
+  }
+  .res-grid span { display: block; font-size: 11px; color: var(--muted); }
+  .res-grid strong { font-size: 18px; color: var(--gold); }
+  #p-set-note { margin-top: 10px; font-size: 12px; color: var(--cyan); min-height: 18px; }
+
+  @media (max-width: 640px) {
+    .pill { padding: 5px 8px; min-width: 56px; border-radius: 11px; }
+    .pill strong { font-size: 13px; }
+    .pill small { font-size: 8px; }
+    .icon-btn { padding: 8px 10px; font-size: 14px; }
+  }
 </style>
 </head>
 <body>
-<canvas id="canvas" aria-label="Pâlnie psihedelică TiFfunnel"></canvas>
 
-<div id="topbar">
-  <div>
+<div id="stage-host"></div>
+
+<!-- ===== INTERFAȚĂ MODURI CALME: Zbor & BallRoll ===== -->
+<div id="calm-ui" hidden>
+  <div id="topbar">
     <div id="stage-name">Respirație</div>
     <div id="stage-line">Înclină ușor și lasă bila să-și găsească drumul.</div>
   </div>
-  <div class="tools">
-    <button id="btn-mute" type="button">Sunet</button>
-    <button id="btn-pause" type="button">Pauză</button>
-  </div>
+
+  <button id="btn-gear" type="button" aria-label="Setări" title="Setări">⚙️</button>
+
+  <div id="hint" role="status"></div>
+
+  <section id="panel">
+    <h1>TiFfunnel</h1>
+    <p id="panel-desc">Bila pornește dinspre tine spre pâlnia care se leagănă blând. Înclină ușor și las-o să alunece în lumină.</p>
+    <div class="menu-actions">
+      <button id="btn-start" class="primary" type="button">Începe</button>
+      <div class="row">
+        <button id="btn-how" type="button">Cum se joacă</button>
+        <button id="btn-settings" type="button">⚙️ Setări</button>
+      </div>
+    </div>
+  </section>
+
+  <dialog id="dlg-how">
+    <h2>Cum se joacă</h2>
+    <p>În modul <strong>Zbor</strong>, bila pornește dinspre tine și plutește grațios spre pâlnie, apoi alunecă spre centrul luminos. În modul <strong>BallRoll</strong>, bila pornește direct pe pâlnie.</p>
+    <p>Înclină telefonul ușor (cel mult 20°). Atingerea ecranului nu mișcă bila — un tap pe ecran afișează discret butonul de setări (<strong>⚙️</strong>), de unde poți schimba și modul de joc (inclusiv <strong>Parallax</strong>). Pe calculator, folosește mouse-ul sau săgețile.</p>
+    <div class="dlg-actions"><button type="button" class="primary" data-close>Am înțeles</button></div>
+  </dialog>
+
+  <dialog id="dlg-settings">
+    <h2>⚙️ Setări</h2>
+    <div class="mode-label">Mod de joc</div>
+    <div class="mode-picker" id="calm-mode-picker">
+      <label class="mode-opt">
+        <input type="radio" name="calm-mode" value="zbor" checked>
+        <span><strong>Zbor</strong><small>Bila vine dinspre tine</small></span>
+      </label>
+      <label class="mode-opt">
+        <input type="radio" name="calm-mode" value="ballroll">
+        <span><strong>BallRoll</strong><small>Bila pornește pe pâlnie</small></span>
+      </label>
+      <label class="mode-opt">
+        <input type="radio" name="calm-mode" value="parallax">
+        <span><strong>Parallax</strong><small>Clasic · 12 niveluri</small></span>
+      </label>
+    </div>
+
+    <div class="setting-row">
+      <label for="set-mute">Sunet armonic<small>Pad-uri calde și clopot blând (M)</small></label>
+      <input id="set-mute" type="checkbox" checked>
+    </div>
+    <div class="setting-row">
+      <label for="set-vol">Volum</label>
+      <input id="set-vol" type="range" min="0" max="1" step="0.05" value="0.55">
+    </div>
+    <div class="setting-row">
+      <label for="set-sens">Sensibilitate înclinare<small>Cât de mult răspunde pâlnia</small></label>
+      <input id="set-sens" type="range" min="0.5" max="1.6" step="0.05" value="1">
+    </div>
+    <div class="setting-row">
+      <label>Recalibrare<small>Păstrează poziția actuală a telefonului ca repaus</small></label>
+      <button id="btn-recal" type="button">Recalibrează</button>
+    </div>
+    <div id="set-note"></div>
+    <div class="dlg-actions">
+      <button id="btn-pause-from-set" type="button">Pauză</button>
+      <button type="button" class="primary" data-close>Gata</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-pause">
+    <h2>Pauză</h2>
+    <p>Pâlnia așteaptă, liniștită.</p>
+    <div class="dlg-actions">
+      <button id="btn-menu-pause" type="button">Meniu</button>
+      <button id="btn-resume" type="button" class="primary">Continuă</button>
+    </div>
+  </dialog>
 </div>
 
-<div id="hint" role="status"></div>
-
-<section id="panel">
-  <h1>TiFfunnel</h1>
-  <p>O pâlnie care se leagănă blând. Înclin-o ușor și lasă bila să alunece în lumină.</p>
-  <div class="menu-actions">
-    <button id="btn-start" class="primary" type="button">Începe</button>
-    <div class="row">
-      <button id="btn-how" type="button">Cum se joacă</button>
-      <button id="btn-settings" type="button">Setări</button>
+<!-- ===== INTERFAȚĂ MODUL PARALLAX (exact prima versiune v1) ===== -->
+<div id="parallax-ui" hidden>
+  <header id="p-hud">
+    <div class="hud-group">
+      <div class="pill"><small>Nivel</small><strong id="p-hud-level">1/12</strong></div>
+      <div class="pill"><small>Scor</small><strong id="p-hud-score">0</strong></div>
+      <div class="pill"><small>Combo</small><strong id="p-hud-combo">x1</strong></div>
+      <div class="pill"><small>Timp</small><strong id="p-hud-time">1:30</strong></div>
+      <div class="pill"><small>Bile</small><strong id="p-hud-balls">1/1</strong></div>
     </div>
-  </div>
-</section>
+    <div class="hud-group">
+      <button id="p-btn-mute" class="icon-btn" type="button" title="Sunet (M)">🔊</button>
+      <button id="p-btn-open-settings" class="icon-btn" type="button" title="Setări și moduri">⚙️</button>
+      <button id="p-btn-pause" class="icon-btn" type="button" title="Pauză (P)">⏸️</button>
+    </div>
+  </header>
 
-<dialog id="dlg-how">
-  <h2>Cum se joacă</h2>
-  <p>Înclină telefonul ușor. Pâlnia se apleacă odată cu el, cel mult douăzeci de grade, iar bila alunecă spre partea coborâtă și, încet, spre lumină.</p>
-  <p>Nu există punctaj, timp sau obstacole. Pe calculator, mișcă mouse-ul sau folosește săgețile ca să înclini pâlnia. Atingerea ecranului nu mișcă bila.</p>
-  <div class="dlg-actions"><button type="button" class="primary" data-close>Am înțeles</button></div>
-</dialog>
+  <div id="p-toast" role="status" aria-live="polite"></div>
 
-<dialog id="dlg-settings">
-  <h2>Setări</h2>
-  <div class="setting-row">
-    <label for="set-mute">Sunet armonic<small>Pad-uri calde și un clopot blând</small></label>
-    <input id="set-mute" type="checkbox" checked>
-  </div>
-  <div class="setting-row">
-    <label for="set-vol">Volum</label>
-    <input id="set-vol" type="range" min="0" max="1" step="0.05" value="0.55">
-  </div>
-  <div class="setting-row">
-    <label for="set-sens">Sensibilitate înclinare<small>Cât de mult răspunde pâlnia</small></label>
-    <input id="set-sens" type="range" min="0.5" max="1.6" step="0.05" value="1">
-  </div>
-  <div class="setting-row">
-    <label>Recalibrare<small>Păstrează poziția actuală a telefonului ca repaus</small></label>
-    <button id="btn-recal" type="button">Recalibrează</button>
-  </div>
-  <div id="set-note"></div>
-  <div class="dlg-actions"><button type="button" class="primary" data-close>Gata</button></div>
-</dialog>
+  <section id="p-panel">
+    <span class="badge">TiFfunnel · Parallax</span>
+    <h1>Parallax</h1>
+    <p>Pâlnia psihedelică magenta-violet. Ghidează bila cu puterea minții spre centrul vortexului înainte să expire timpul.</p>
+    <div id="p-menu-best">Record: 0 pct · Nivel deblocat: 1/12</div>
+    <div class="menu-actions">
+      <button id="p-btn-play" class="primary" type="button">Începe jocul</button>
+      <button id="p-btn-levels" type="button">🌀 Alege nivelul (12)</button>
+      <div class="row">
+        <button id="p-btn-how" type="button">📖 Cum se joacă</button>
+        <button id="p-btn-settings" type="button">⚙️ Setări / Moduri</button>
+      </div>
+    </div>
+  </section>
 
-<dialog id="dlg-pause">
-  <h2>Pauză</h2>
-  <p>Pâlnia așteaptă, liniștită.</p>
-  <div class="dlg-actions">
-    <button id="btn-menu-pause" type="button">Meniu</button>
-    <button id="btn-resume" type="button" class="primary">Continuă</button>
-  </div>
-</dialog>
+  <dialog id="p-dlg-levels">
+    <h2>🌀 Alege nivelul</h2>
+    <p>12 niveluri cu dificultate crescătoare: cristale orbitale, zone de respingere, curenți astrali și până la 3 bile simultan.</p>
+    <div id="p-levels-grid"></div>
+    <div class="dlg-actions"><button type="button" data-close>Închide</button></div>
+  </dialog>
+
+  <dialog id="p-dlg-how">
+    <h2>📖 Cum se joacă (Parallax)</h2>
+    <ul>
+      <li><strong>Control mental (Desktop):</strong> Mișcă mouse-ul peste pâlnie pentru a crea un punct de atracție lină. Poți folosi și tastele <strong>WASD / Săgeți</strong>.</li>
+      <li><strong>Pe telefon / tabletă:</strong> Atinge și glisează pe ecran, sau activează din <em>Setări</em> <strong>Înclinarea telefonului</strong> ori <strong>Urmărirea capului cu camera frontală</strong>.</li>
+      <li><strong>Obiectiv:</strong> Adu toate bilele în nucleul luminos din centru înainte de expirarea timpului.</li>
+      <li><strong>Combo &amp; Scor:</strong> Treci prin inelele aurii pentru multiplicator <strong>x2 – x8</strong> și bonus de timp.</li>
+    </ul>
+    <div class="dlg-actions"><button type="button" class="primary" data-close>Am înțeles</button></div>
+  </dialog>
+
+  <dialog id="p-dlg-settings">
+    <h2>⚙️ Setări &amp; Moduri</h2>
+    <div class="mode-label">Mod de joc</div>
+    <div class="mode-picker" id="parallax-mode-picker">
+      <label class="mode-opt">
+        <input type="radio" name="parallax-mode" value="zbor">
+        <span><strong>Zbor</strong><small>Bila vine dinspre tine</small></span>
+      </label>
+      <label class="mode-opt">
+        <input type="radio" name="parallax-mode" value="ballroll">
+        <span><strong>BallRoll</strong><small>Bila pornește pe pâlnie</small></span>
+      </label>
+      <label class="mode-opt">
+        <input type="radio" name="parallax-mode" value="parallax" checked>
+        <span><strong>Parallax</strong><small>Clasic · 12 niveluri</small></span>
+      </label>
+    </div>
+
+    <div class="setting-row">
+      <label for="p-set-mute">Sunet hipnotic procedural<small>Dronă binaurală și efecte Web Audio (M)</small></label>
+      <input id="p-set-mute" type="checkbox" checked>
+    </div>
+    <div class="setting-row">
+      <label for="p-set-sens">Sensibilitate (<span id="p-set-sens-val">100%</span>)<small>Puterea atracției către punctul de concentrare</small></label>
+      <input id="p-set-sens" type="range" min="0.6" max="1.6" step="0.05" value="1">
+    </div>
+    <div class="setting-row">
+      <label for="p-set-quality">Calitate grafică</label>
+      <select id="p-set-quality">
+        <option value="auto">Automată</option>
+        <option value="high">Ridicată</option>
+        <option value="mobile">Mobil (economie)</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <label for="p-set-tilt">Înclinare dispozitiv (mobil)</label>
+      <input id="p-set-tilt" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label for="p-set-cam">Urmărire cap (cameră frontală)</label>
+      <input id="p-set-cam" type="checkbox">
+    </div>
+    <div id="p-set-note"></div>
+    <div class="dlg-actions">
+      <button id="p-btn-reset-prog" type="button">Resetează progresul</button>
+      <button type="button" class="primary" data-close>Gata</button>
+    </div>
+  </dialog>
+
+  <dialog id="p-dlg-pause">
+    <h2>⏸️ Joc în pauză</h2>
+    <p>Vortexul așteaptă. Relaxează-ți privirea și revino când ești gata.</p>
+    <div class="dlg-actions">
+      <button id="p-btn-menu-pause" type="button">Meniu principal</button>
+      <button id="p-btn-restart-pause" type="button">Reîncepe</button>
+      <button id="p-btn-resume" type="button" class="primary">Continuă</button>
+    </div>
+  </dialog>
+
+  <dialog id="p-dlg-result">
+    <h2 id="p-res-title">Nivel complet!</h2>
+    <p id="p-res-subtitle"></p>
+    <div id="p-res-stats" class="res-grid"></div>
+    <div class="dlg-actions">
+      <button id="p-btn-menu-res" type="button">Meniu</button>
+      <button id="p-btn-retry" type="button">Reîncepe</button>
+      <button id="p-btn-next" type="button" class="primary">Nivelul următor →</button>
+    </div>
+  </dialog>
+</div>
 
 <script>/*BUNDLE*/</script>
 </body>

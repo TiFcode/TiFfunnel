@@ -17,11 +17,13 @@ export class TiltControls {
     this.sensitivity = 1;
     this.keys = new Set();
     this.mouse = null;
+    this._ac = new AbortController();
     this._onOrientation = (e) => this._handleOrientation(e);
     this._bindDesktop();
   }
 
   _bindDesktop() {
+    const sig = this._ac.signal;
     window.addEventListener('pointermove', (e) => {
       if (e.pointerType && e.pointerType !== 'mouse') return;
       if (this.tiltEnabled) return;
@@ -29,17 +31,18 @@ export class TiltControls {
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
       this.mouse = { x: nx, y: ny };
       this.source = 'mouse';
-    });
+    }, { signal: sig });
 
     window.addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
         this.keys.add(e.code);
         this.source = 'keys';
       }
-    });
+    }, { signal: sig });
+
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
-    });
+    }, { signal: sig });
   }
 
   async enableDeviceTilt() {
@@ -148,5 +151,10 @@ export class TiltControls {
       this.source = 'mouse';
     }
     return this.target;
+  }
+
+  destroy() {
+    this._ac.abort();
+    window.removeEventListener('deviceorientation', this._onOrientation, true);
   }
 }
