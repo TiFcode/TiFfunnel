@@ -6,6 +6,8 @@ export const MAX_TILT = (40 * Math.PI) / 180;
 export const MAX_SUBSTEP = 0.01;
 export const MAX_FRAME_DT = 0.12;
 export const SPRING_OMEGA = 3.4;
+export const BALLROLL_MAX_TILT = (15 * Math.PI) / 180;
+export const BALLROLL_SPRING_OMEGA = 2.6;
 export const FLIGHT_DURATION = 2.35;
 // Zbor v4: zbor direct spre centrul pâlniei, ~6 secunde
 export const ZBOR_FLIGHT_DURATION = 18.0;
@@ -72,6 +74,35 @@ export function stepSpring(tilt, vel, target, dt, omega = SPRING_OMEGA) {
     tilt.z = c.z;
     vel.x = 0;
     vel.z = 0;
+  }
+  return tilt;
+}
+
+// Soluția exactă a arcului critic amortizat, doar pentru BallRoll
+export function stepBallRollSpring(tilt, vel, target, dt) {
+  const omega = BALLROLL_SPRING_OMEGA;
+  const decay = Math.exp(-omega * dt);
+  for (const axis of ['x', 'z']) {
+    const d = tilt[axis] - target[axis];
+    const v = vel[axis];
+    const k = v + omega * d;
+    tilt[axis] = target[axis] + (d + k * dt) * decay;
+    vel[axis] = (v - omega * k * dt) * decay;
+  }
+  const c = clampTilt(tilt.x, tilt.z, BALLROLL_MAX_TILT);
+  if (c.x !== tilt.x || c.z !== tilt.z) {
+    tilt.x = c.x;
+    tilt.z = c.z;
+    const m = Math.hypot(c.x, c.z);
+    if (m > 1e-9) {
+      const nx = c.x / m;
+      const nz = c.z / m;
+      const outward = vel.x * nx + vel.z * nz;
+      if (outward > 0) {
+        vel.x -= outward * nx;
+        vel.z -= outward * nz;
+      }
+    }
   }
   return tilt;
 }
@@ -161,7 +192,7 @@ export function createState(mode = 'zbor') {
 }
 
 export function setTiltTarget(state, tx, tz) {
-  const c = clampTilt(tx, tz);
+  const c = clampTilt(tx, tz, state.mode === 'ballroll' ? BALLROLL_MAX_TILT : MAX_TILT);
   if (state.mode === 'zbor') {
     // În Zbor, mișcarea telefonului / mouse-ului ghidează doar zborul bilei.
     state.flightInput = { x: c.x, z: c.z };
@@ -212,7 +243,8 @@ export function stepWorld(state, rawDt) {
   const dt = dtTotal / steps;
 
   for (let s = 0; s < steps; s++) {
-    stepSpring(state.tilt, state.tiltVel, state.target, dt);
+    if (state.mode === 'ballroll') stepBallRollSpring(state.tilt, state.tiltVel, state.target, dt);
+    else stepSpring(state.tilt, state.tiltVel, state.target, dt);
     const ball = state.ball;
 
     if (ball.phase === 'flying' && state.mode === 'zbor') {

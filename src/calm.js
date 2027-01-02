@@ -51,7 +51,7 @@ export function mountCalmMode({ initialSubmode, canvas, onSelectMode }) {
 
   const audio = new HarmonyAudio(settings);
   const scene = new FunnelScene(canvas, settings.quality);
-  const controls = new TiltControls();
+  const controls = new TiltControls(submode);
   controls.sensitivity = settings.sensitivity;
 
   function showHint(text, seconds = 4.2) {

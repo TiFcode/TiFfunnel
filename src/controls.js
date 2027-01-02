@@ -1,10 +1,15 @@
 // Înclinarea pâlniei: telefon (DeviceOrientation) sau mouse / taste pe desktop. Fără control tactil.
-import { MAX_TILT, clampTilt } from './physics.js';
+import { MAX_TILT, BALLROLL_MAX_TILT, clampTilt } from './physics.js';
 
 const DEG = Math.PI / 180;
+// BallRoll: 30° de mișcare a telefonului -> 15° pentru pâlnie, proporțional
+export const BALLROLL_PHONE_RANGE = 30;
+export const BALLROLL_FILTER_TIME = 0.12;
 
 export class TiltControls {
-  constructor() {
+  constructor(mode = 'zbor') {
+    this.mode = mode;
+    this.smoothTarget = { x: 0, z: 0 };
     this.target = { x: 0, z: 0 };
     this.source = 'none'; // none | mouse | keys | device
     this.tiltEnabled = false;
@@ -103,8 +108,23 @@ export class TiltControls {
   }
 
   update(dt) {
+    const input = this._updateInput(dt);
+    if (this.mode !== 'ballroll') return input;
+    // A doua treaptă de filtrare, identică pentru telefon, mouse și tastatură
+    const a = 1 - Math.exp(-Math.max(0, dt) / BALLROLL_FILTER_TIME);
+    this.smoothTarget.x += (input.x - this.smoothTarget.x) * a;
+    this.smoothTarget.z += (input.z - this.smoothTarget.z) * a;
+    const c = clampTilt(this.smoothTarget.x, this.smoothTarget.z, BALLROLL_MAX_TILT);
+    this.smoothTarget.x = c.x;
+    this.smoothTarget.z = c.z;
+    return this.smoothTarget;
+  }
+
+  _updateInput(dt) {
+    const roll = this.mode === 'ballroll';
+    const limit = roll ? BALLROLL_MAX_TILT : MAX_TILT;
     if (this.tiltEnabled && this.rawBeta != null) {
-      const a = 1 - Math.exp(-dt / 0.18);
+      const a = 1 - Math.exp(-dt / (roll ? BALLROLL_FILTER_TIME : 0.18));
       this.filtBeta += (this.rawBeta - this.filtBeta) * a;
       this.filtGamma += (this.rawGamma - this.filtGamma) * a;
       if (this.baseBeta == null) {
@@ -114,8 +134,9 @@ export class TiltControls {
       const dGamma = this.filtGamma - this.baseGamma;
       const dBeta = this.filtBeta - this.baseBeta;
       const axes = this._screenAxes(dGamma, dBeta);
-      const scale = (MAX_TILT / (28 * DEG)) * this.sensitivity;
-      const c = clampTilt(axes.x * DEG * scale, axes.z * DEG * scale);
+      const range = roll ? BALLROLL_PHONE_RANGE : 28;
+      const scale = (limit / (range * DEG)) * this.sensitivity;
+      const c = clampTilt(axes.x * DEG * scale, axes.z * DEG * scale, limit);
       this.target.x = c.x;
       this.target.z = c.z;
       this.source = 'device';
@@ -131,7 +152,7 @@ export class TiltControls {
 
     if (kx !== 0 || kz !== 0) {
       const len = Math.hypot(kx, kz) || 1;
-      const c = clampTilt((kx / len) * MAX_TILT * this.sensitivity, (kz / len) * MAX_TILT * this.sensitivity);
+      const c = clampTilt((kx / len) * limit * this.sensitivity, (kz / len) * limit * this.sensitivity, limit);
       this.target.x = c.x;
       this.target.z = c.z;
       this.source = 'keys';
@@ -145,7 +166,7 @@ export class TiltControls {
     }
 
     if (this.mouse && this.source !== 'device') {
-      const c = clampTilt(this.mouse.x * MAX_TILT * this.sensitivity, this.mouse.y * MAX_TILT * this.sensitivity);
+      const c = clampTilt(this.mouse.x * limit * this.sensitivity, this.mouse.y * limit * this.sensitivity, limit);
       this.target.x = c.x;
       this.target.z = c.z;
       this.source = 'mouse';

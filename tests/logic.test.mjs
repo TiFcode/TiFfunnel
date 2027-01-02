@@ -1,3 +1,5 @@
+import { BALLROLL_MAX_TILT } from '../src/physics.js';
+import { TiltControls } from '../src/controls.js';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -95,7 +97,7 @@ test('modul BallRoll pornește bila pe pâlnie și alunecă spre partea coborât
   const s = createState('ballroll');
   assert.equal(s.ball.phase, 'rolling');
   s.ball.x = 0; s.ball.z = 3.2; s.ball.vx = 0; s.ball.vz = 0; s.ball.r = 3.2;
-  s.tilt.x = 0.28; s.target.x = 0.28;
+  s.tilt.x = 0.2; s.target.x = 0.2;
   for (let i = 0; i < 120; i++) stepWorld(s, 1 / 60);
   assert.ok(s.ball.x > 0.15);
 });
@@ -217,9 +219,9 @@ test('marmura, aura și lipsa urmei albe sunt comune tuturor modurilor', () => {
   assert.ok(parallax.includes('setScissor'));
 });
 
-test('BallRoll la 40 de grade poate ajunge în centru după ce înclinarea revine', () => {
+test('BallRoll la 15 de grade poate ajunge în centru după ce înclinarea revine', () => {
   const s = createState('ballroll');
-  setTiltTarget(s, MAX_TILT * 0.7, 0);
+  setTiltTarget(s, BALLROLL_MAX_TILT, 0);
   for (let i = 0; i < 60 * 4; i++) stepWorld(s, 1 / 60);
   setTiltTarget(s, 0, 0);
   let sank = false;
@@ -228,6 +230,7 @@ test('BallRoll la 40 de grade poate ajunge în centru după ce înclinarea revin
     if (s.ball.phase === 'sinking') { sank = true; break; }
   }
   assert.ok(sank);
+  assert.ok(Math.abs(BALLROLL_MAX_TILT * 180 / Math.PI - 15) < 1e-6);
   assert.ok(Math.abs(MAX_TILT * 180 / Math.PI - 40) < 1e-6);
 });
 
@@ -314,4 +317,96 @@ test('Parallax: captura nu oprește fizica, iar intrarea nu sare', () => {
   assert.ok(otherMoved > 0.15, 'cealaltă bilă continuă să se miște, ' + otherMoved);
   assert.ok(maxJump < 0.35, 'salt de poziție ' + maxJump);
   assert.equal(s.status, 'playing');
+});
+
+test('BallRoll nu depășește niciodată 15° și răspunde gradual, fără salt sau depășire', () => {
+  const deg = (v) => v * 180 / Math.PI;
+  const rad = (v) => v * Math.PI / 180;
+  assert.ok(Math.abs(deg(BALLROLL_MAX_TILT) - 15) < 1e-9);
+  for (let a = 0; a < 16; a++) {
+    const s = createState('ballroll');
+    const angle = a / 16 * Math.PI * 2;
+    setTiltTarget(s, Math.cos(angle) * 3, Math.sin(angle) * 3);
+    assert.ok(deg(tiltAngle(s.target)) <= 15 + 1e-9);
+    let prev = { ...s.tilt };
+    for (let i = 0; i < 240; i++) {
+      stepWorld(s, 1 / 60);
+      assert.ok(deg(tiltAngle(s.tilt)) <= 15 + 1e-9);
+      assert.ok(Math.abs(deg(s.tilt.x)) <= 15 + 1e-9 && Math.abs(deg(s.tilt.z)) <= 15 + 1e-9);
+      assert.ok(deg(Math.hypot(s.tilt.x - prev.x, s.tilt.z - prev.z)) < 0.5);
+      prev = { ...s.tilt };
+    }
+    assert.ok(Math.abs(deg(tiltAngle(s.tilt)) - 15) < 0.1, 'ajunge la limita de 15°');
+  }
+
+  const s = createState('ballroll');
+  setTiltTarget(s, rad(10), 0);
+  stepWorld(s, 1 / 60);
+  assert.ok(deg(s.tilt.x) > 0 && deg(s.tilt.x) < 0.1, 'primul cadru nu sare');
+  let previous = s.tilt.x;
+  for (let i = 1; i < 240; i++) {
+    stepWorld(s, 1 / 60);
+    assert.ok(s.tilt.x >= previous - 1e-12, 'mișcare monotonă');
+    assert.ok(s.tilt.x <= rad(10) + 1e-12, 'fără depășire');
+    previous = s.tilt.x;
+    if (i === 59) {
+      const fraction = s.tilt.x / rad(10);
+      assert.ok(fraction > 0.6 && fraction < 0.85, 'răspuns calm, dar controlabil: ' + fraction);
+    }
+  }
+  assert.ok(Math.abs(deg(s.tilt.x) - 10) < 0.05);
+
+  setTiltTarget(s, 0, 0);
+  previous = s.tilt.x;
+  for (let i = 0; i < 240; i++) {
+    stepWorld(s, 0.12);
+    assert.ok(s.tilt.x <= previous + 1e-12 && s.tilt.x >= -1e-12);
+    previous = s.tilt.x;
+  }
+
+  const z = createState('zbor');
+  setTiltTarget(z, MAX_TILT, 0);
+  assert.ok(Math.abs(z.flightInput.x - MAX_TILT) < 1e-9);
+});
+
+test('BallRoll mapează proporțional telefonul și controlele desktop, cu filtrare', () => {
+  globalThis.window = { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+  globalThis.screen = { orientation: { angle: 0 } };
+  try {
+    const make = (mode) => {
+      const c = new TiltControls(mode);
+      c.tiltEnabled = true;
+      c._handleOrientation({ beta: 45, gamma: 0 });
+      return c;
+    };
+    const settle = (c) => { let out; for (let i = 0; i < 240; i++) out = c.update(1 / 60); return out; };
+    const deg = (v) => v * 180 / Math.PI;
+
+    for (const phone of [2, 5, 10, 15, 20, 30, 60]) {
+      const c = make('ballroll');
+      c._handleOrientation({ beta: 45, gamma: phone });
+      const first = c.update(1 / 60);
+      assert.ok(Math.abs(deg(first.x)) < Math.min(15, phone / 2));
+      const out = settle(c);
+      assert.ok(Math.abs(deg(out.x) - Math.min(15, phone * 0.5)) < 0.01, phone + '° -> ' + deg(out.x));
+    }
+
+    const z = make('zbor');
+    z._handleOrientation({ beta: 45, gamma: 14 });
+    assert.ok(Math.abs(deg(settle(z).x) - 20) < 0.01, 'Zbor păstrează maparea');
+
+    const mouse = new TiltControls('ballroll');
+    mouse.mouse = { x: 0.5, y: -0.5 };
+    mouse.source = 'mouse';
+    const m = settle(mouse);
+    assert.ok(Math.abs(deg(m.x) - 7.5) < 0.01 && Math.abs(deg(m.z) + 7.5) < 0.01);
+
+    const keys = new TiltControls('ballroll');
+    keys.keys.add('ArrowRight');
+    keys.keys.add('ArrowDown');
+    assert.ok(Math.abs(deg(tiltAngle(settle(keys))) - 15) < 0.01);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.screen;
+  }
 });
